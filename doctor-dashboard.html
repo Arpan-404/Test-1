@@ -106,6 +106,8 @@
         // ==========================================
         const generateId = () => crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15);
         const slugify = (text) => text ? text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : '';
+        const getExerciseSlug = (ex) => ex ? (ex.customUrl || ex.slug || slugify(ex.name)) : '';
+        const getPrescriptionShareUrl = (id) => `${window.location.origin}/prescription.html#/${id}`;
         const esc = str => (str||'').toString().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
         const parsePatientDoc = (docSnap) => {
@@ -381,7 +383,6 @@
                 const id = state.patientLoginId.toLowerCase().trim();
                 const ph = state.patientLoginPhone.trim();
                 
-                // Query directly instead of downloading every patient in the database
                 let match = state.allPatients.find(p => {
                     const n = (p.name || '').toLowerCase().trim();
                     const ip = (p.ipId || '').toLowerCase().trim();
@@ -479,9 +480,33 @@
             updateField: (f, v) => { state.formData[f] = v; },
             autoResize: (el) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; },
             setTab: (t) => { state.activeTab = t; app.render(); },
-            togglePublish: () => { if(state.authRole === 'patient') return; state.formData.isPublished = !state.formData.isPublished; app.savePatient(); app.render(); },
-            copyLink: () => { navigator.clipboard.writeText(`${window.location.origin}/prescription#/${state.formData.id}`).then(() => { state.showLinkCopied = true; app.render(); setTimeout(() => { state.showLinkCopied = false; app.render(); }, 2000); }); },
-            openWhatsApp: () => { if(!state.formData.contact) return alert("No phone number saved."); window.open(`https://wa.me/91${state.formData.contact.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${state.formData.name}, here is your updated prescription: ${window.location.origin}/prescription#/${state.formData.id}`)}`, '_blank'); },
+            togglePublish: async () => {
+                if(state.authRole === 'patient') return;
+                state.formData.isPublished = !state.formData.isPublished;
+                await app.savePatient();
+                app.render();
+            },
+            copyLink: async () => {
+                if (!state.formData.isPublished) {
+                    state.formData.isPublished = true;
+                    await app.savePatient();
+                }
+                navigator.clipboard.writeText(getPrescriptionShareUrl(state.formData.id)).then(() => {
+                    state.showLinkCopied = true;
+                    app.render();
+                    setTimeout(() => { state.showLinkCopied = false; app.render(); }, 2000);
+                });
+            },
+            openWhatsApp: async () => {
+                if(!state.formData.contact) return alert("No phone number saved.");
+                if (!state.formData.isPublished) {
+                    state.formData.isPublished = true;
+                    await app.savePatient();
+                    app.render();
+                }
+                const shareUrl = getPrescriptionShareUrl(state.formData.id);
+                window.open(`https://wa.me/91${state.formData.contact.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${state.formData.name}, here is your updated prescription: ${shareUrl}`)}`, '_blank');
+            },
             
             // Custom Tables
             addCustomTable: (sec) => { state.formData.customTables.push({ id: generateId(), section: sec, title: '', headers: ['Col 1', 'Col 2'], rows: [['', '']] }); app.render(); },
@@ -826,7 +851,7 @@
                                 const ep = fd.exerciseParams[id] || {};
                                 return `<div class="border border-slate-200 rounded-lg p-3 bg-slate-50">
                                     <div class="flex justify-between items-center mb-2">
-                                        <a href="/exercise/${slugify(ex.name)}" target="_blank" class="font-bold text-sm text-azure hover:text-navy hover:underline flex items-center gap-1">${ex.name} <i class="ph-bold ph-arrow-square-out text-[10px]"></i></a>
+                                        <a href="/${getExerciseSlug(ex)}" target="_blank" class="font-bold text-sm text-azure hover:text-navy hover:underline flex items-center gap-1">${esc(ex.name)} <i class="ph-bold ph-arrow-square-out text-[10px]"></i></a>
                                         ${!rO ? `<button onclick="app.toggleEx('${id}')" class="text-xs text-red-500 hover:text-red-700 font-bold">Remove</button>` : ''}
                                     </div>
                                     <div class="grid grid-cols-3 gap-2 mb-2">
@@ -895,7 +920,7 @@
                             <p class="text-[16px] font-bold text-[#1e40af]">${fd.doctorDesignation || 'Consultant Physiotherapist'}</p>
                             ${(fd.doctorReg || !fd.doctorName) ? `<p class="text-[12px] font-bold text-slate-600 mt-1">${fd.doctorReg || 'Reg. No 202105633 (WBUHS)'}</p>` : ''}
                         </div>
-                        ${fd.id ? `<div class="flex flex-col items-center justify-center pt-2 px-6"><img src="https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${encodeURIComponent('https://therapeutichub.in/prescription#/'+fd.id)}" alt="QR" class="w-[70px] h-[70px]" /><span class="text-[9px] font-bold mt-1 text-[#1e40af] text-center leading-tight">Scan for<br/>digital records</span></div>` : ''}
+                        ${fd.id ? `<div class="flex flex-col items-center justify-center pt-2 px-6"><img src="https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${encodeURIComponent(getPrescriptionShareUrl(fd.id))}" alt="QR" class="w-[70px] h-[70px]" /><span class="text-[9px] font-bold mt-1 text-[#1e40af] text-center leading-tight">Scan for<br/>digital records</span></div>` : ''}
                         <div class="text-right flex flex-col items-end text-[#1e40af] pt-1">
                             <div class="flex items-center gap-1.5 font-black text-2xl mb-6"><i class="ph-fill ph-phone-call text-[28px]"></i> +91 ${fd.doctorPhone || '9641568109'}</div>
                             <div class="text-[16px] flex items-center gap-2 font-semibold"><span>Date:</span> <span class="border-b border-[#1e40af] w-28 text-center text-slate-800 font-bold pb-0.5">${date}</span></div>
