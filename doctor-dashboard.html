@@ -70,7 +70,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signInAnonymously, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, getDoc, getDocs, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getDatabase, ref, get } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
@@ -98,6 +98,7 @@
         const appSite = initializeApp(siteConfig, "AppSite");
         const rtdbSite = getDatabase(appSite); 
         const googleProvider = new GoogleAuthProvider();
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
         const appId = 'physiocare-tracker';
         const PAGE_SIZE = 10;
 
@@ -166,6 +167,14 @@
         window.app = {
             init: async () => {
                 try { await setPersistence(auth, browserLocalPersistence); } catch(e){}
+                getRedirectResult(auth).catch((e) => {
+                    if (e) {
+                        state.loginError = e.code === 'auth/unauthorized-domain'
+                            ? `Domain "${window.location.hostname}" is not authorized in Firebase Console (patient-records-arpan).`
+                            : `Staff login failed (${e.code || e.message}).`;
+                        app.render();
+                    }
+                });
                 let handledUid = null;
                 onAuthStateChanged(auth, async (u) => {
                     if (u) {
@@ -375,7 +384,22 @@
                         }
                     }
                     app.render();
-                } catch(e) { state.loginError = "Staff login failed."; app.render(); }
+                } catch(e) {
+                    if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment' || e.code === 'auth/cancelled-popup-request')) {
+                        try {
+                            await signInWithRedirect(auth, googleProvider);
+                            return;
+                        } catch (redirectErr) {
+                            state.loginError = `Staff login failed (${redirectErr.code || redirectErr.message}).`;
+                            app.render();
+                            return;
+                        }
+                    }
+                    state.loginError = e?.code === 'auth/unauthorized-domain'
+                        ? `Domain "${window.location.hostname}" is not authorized in Firebase Console (patient-records-arpan).`
+                        : `Staff login failed (${e?.code || e?.message || 'Error'}).`;
+                    app.render();
+                }
             },
             
             patientLogin: async (e) => {
