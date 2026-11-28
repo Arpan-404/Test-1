@@ -60,6 +60,33 @@
     </style>
 </head>
 <body class="bg-[#f4f7fb]">
+
+    <!-- IN-APP TOAST NOTIFICATION -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] transition-all duration-300 opacity-0 -translate-y-4 pointer-events-none max-w-[92vw] print:hidden">
+        <div id="toast-content" class="text-white px-4 py-2.5 rounded-full shadow-lg text-xs sm:text-sm font-bold flex items-center gap-2 bg-slate-800">
+            <i id="toast-icon" class="ph-bold ph-check-circle text-emerald-400 shrink-0"></i>
+            <span id="toast-msg" class="truncate">Saved</span>
+        </div>
+    </div>
+
+    <!-- CUSTOM CONFIRM MODAL (Replaces browser confirm()) -->
+    <div id="confirm-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[9998] flex items-center justify-center p-4 print:hidden">
+        <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-sm w-full p-5 space-y-4">
+            <div class="flex items-start gap-3">
+                <div class="w-9 h-9 rounded-full bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                    <i class="ph-bold ph-warning text-lg"></i>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <h3 id="confirm-title" class="text-base font-black text-navy">Confirm Removal</h3>
+                    <p id="confirm-desc" class="text-xs text-slate-600 mt-1 leading-relaxed">Are you sure you want to remove this item?</p>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button id="confirm-cancel" type="button" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">Cancel</button>
+                <button id="confirm-ok" type="button" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-red-600 hover:bg-red-700 transition">Remove</button>
+            </div>
+        </div>
+    </div>
     
     <div id="root">
         <div style="height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: center; font-family: sans-serif; color: #1e3a8a;">
@@ -70,7 +97,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signInAnonymously, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getDatabase, ref, get } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
@@ -98,14 +125,64 @@
         const appSite = initializeApp(siteConfig, "AppSite");
         const rtdbSite = getDatabase(appSite); 
         const googleProvider = new GoogleAuthProvider();
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
         const appId = 'physiocare-tracker';
 
         // ==========================================
-        // GLOBALS & STATE
+        // GLOBALS & HELPERS
         // ==========================================
-        const generateId = () => crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15);
+        const generateId = () => crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 10));
         const slugify = (text) => text ? text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : '';
+        const getExerciseSlug = (ex) => ex?.customUrl || ex?.slug || slugify(ex?.name || '');
         const esc = str => (str||'').toString().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+        function showToast(msg, isError = false) {
+            const t = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            const content = document.getElementById('toast-content');
+            const textEl = document.getElementById('toast-msg');
+            if (!t || !textEl) return;
+
+            textEl.innerText = msg;
+            if (isError) {
+                content.className = 'text-white px-4 py-2.5 rounded-full shadow-lg text-xs sm:text-sm font-bold flex items-center gap-2 bg-red-600';
+                icon.className = 'ph-bold ph-warning-circle text-white shrink-0';
+            } else {
+                content.className = 'text-white px-4 py-2.5 rounded-full shadow-lg text-xs sm:text-sm font-bold flex items-center gap-2 bg-slate-800';
+                icon.className = 'ph-bold ph-check-circle text-emerald-400 shrink-0';
+            }
+
+            t.classList.remove('opacity-0', '-translate-y-4', 'pointer-events-none');
+            t.classList.add('opacity-100', 'translate-y-0');
+            setTimeout(() => {
+                t.classList.remove('opacity-100', 'translate-y-0');
+                t.classList.add('opacity-0', '-translate-y-4', 'pointer-events-none');
+            }, 3000);
+        }
+
+        function showConfirm(title, desc) {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('confirm-modal');
+                const titleEl = document.getElementById('confirm-title');
+                const descEl = document.getElementById('confirm-desc');
+                const cancelBtn = document.getElementById('confirm-cancel');
+                const okBtn = document.getElementById('confirm-ok');
+
+                titleEl.innerText = title;
+                descEl.innerText = desc;
+                modal.classList.remove('hidden');
+
+                const cleanup = (res) => {
+                    modal.classList.add('hidden');
+                    cancelBtn.onclick = null;
+                    okBtn.onclick = null;
+                    resolve(res);
+                };
+
+                cancelBtn.onclick = () => cleanup(false);
+                okBtn.onclick = () => cleanup(true);
+            });
+        }
 
         const JOINTS_DATA = {
           'Cervical': [ { name: 'Flexion', type: 'single', normal: '45°' }, { name: 'Extension', type: 'single', normal: '45°' }, { name: 'Lat. Flexion', type: 'bilateral', normal: '45°' }, { name: 'Rotation', type: 'bilateral', normal: '60°' } ],
@@ -123,73 +200,129 @@
             allPatients: [], isPatientsLoaded: false, draftPatient: null,
             viewMode: 'loading', authRole: null, activePatientId: null,
             searchQuery: '', isSaving: false, user: null,
-            isConnecting: true, isCheckingSession: true, loginError: '',
+            isConnecting: true, isCheckingSession: true, isSigningIn: false, loginError: '',
             currentDoctor: null, patientLoginId: '', patientLoginPhone: '',
             exercises: [], activeTab: 'rx', exSearchQuery: '',
             isUploading: false, isMetricModalOpen: false, activeReassessmentTableId: null,
-            showLinkCopied: false, formData: null,
+            showLinkCopied: false, formData: null, patientsUnsub: null,
             modal: { type: 'ROM', romMode: 'Active', joint: 'Cervical', moveIdx: 0, side: 'R', customName: '', col1: 'Col 1', col2: 'Col 2' }
         };
+
+        function formatAuthError(e) {
+            const code = e?.code || '';
+            if (code === 'auth/unauthorized-domain') {
+                return `Domain "${window.location.hostname}" is not authorized in Firebase Console (patient-records-arpan → Authentication → Settings → Authorized domains).`;
+            }
+            if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+                return 'Google sign-in popup was closed before completing login.';
+            }
+            return code ? `Staff login failed (${code}): ${e.message}` : 'Staff login failed. Please try again.';
+        }
 
         // ==========================================
         // UI RENDERING ENGINE
         // ==========================================
         window.app = {
             init: async () => {
-                try { await setPersistence(auth, browserLocalPersistence); } catch(e){}
+                try { await setPersistence(auth, browserLocalPersistence); } catch(e) {}
+                
+                // Handle redirect result if mobile Chrome fell back to signInWithRedirect
+                try {
+                    await getRedirectResult(auth);
+                } catch (redirectErr) {
+                    state.loginError = formatAuthError(redirectErr);
+                }
+
                 onAuthStateChanged(auth, async (u) => {
-                    if (u) { state.user = u; state.isConnecting = false; } 
-                    else { try { await signInAnonymously(auth); } catch(e) { state.isConnecting = false; } }
-                    app.checkSession();
+                    if (u) {
+                        state.user = u;
+                        state.isConnecting = false;
+                        await app.checkSession();
+                    } else {
+                        try {
+                            await signInAnonymously(auth);
+                        } catch (e) {
+                            state.isConnecting = false;
+                            state.isCheckingSession = false;
+                            state.viewMode = 'patient_login_form';
+                            app.render();
+                        }
+                    }
                 });
                 
                 window.addEventListener('hashchange', app.handleHashChange);
             },
             
             checkSession: async () => {
-                if (!state.user) { if(!state.isConnecting) state.isCheckingSession = false; app.render(); return; }
+                if (!state.user) {
+                    if (!state.isConnecting) state.isCheckingSession = false;
+                    app.render();
+                    return;
+                }
                 
-                // Fetch public data (Exercises)
+                // Fetch public exercises from Realtime DB
                 try {
                     const snap = await get(ref(rtdbSite, 'site/exercises'));
                     if (snap.exists()) {
                         const data = snap.val();
-                        state.exercises = (Array.isArray(data) ? data.filter(Boolean) : Object.keys(data).map(k=>({...data[k], id:data[k].id||k}))).reverse();
+                        state.exercises = (Array.isArray(data) ? data.filter(Boolean) : Object.keys(data).map(k => ({ ...data[k], id: data[k].id || k }))).reverse();
                     }
-                } catch(e){}
+                } catch (e) {}
 
-                // Start Firestore sync
-                onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'patients'), (snap) => {
-                    const data = [];
-                    snap.forEach(doc => {
-                        const p = doc.data();
-                        if (p.customTables) {
-                            p.customTables = p.customTables.map(t => {
-                                let parsedRows = [['', '']];
-                                try { parsedRows = typeof t.rows === 'string' ? JSON.parse(t.rows) : t.rows; } catch(e) {}
-                                return { ...t, rows: parsedRows };
-                            });
-                        }
-                        data.push({ id: doc.id, ...p });
+                // Attach Firestore snapshot listener once
+                if (!state.patientsUnsub) {
+                    state.patientsUnsub = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'patients'), (snap) => {
+                        const data = [];
+                        snap.forEach(docSnap => {
+                            const p = docSnap.data();
+                            if (p.customTables) {
+                                p.customTables = p.customTables.map(t => {
+                                    let parsedRows = [['', '']];
+                                    try { parsedRows = typeof t.rows === 'string' ? JSON.parse(t.rows) : t.rows; } catch (e) {}
+                                    return { ...t, rows: parsedRows };
+                                });
+                            }
+                            data.push({ id: docSnap.id, ...p });
+                        });
+                        state.allPatients = data;
+                        state.isPatientsLoaded = true;
+                        app.verifyAuthRoute();
+                    }, () => {
+                        state.isPatientsLoaded = true;
+                        app.verifyAuthRoute();
                     });
-                    state.allPatients = data;
-                    state.isPatientsLoaded = true;
+                } else {
                     app.verifyAuthRoute();
-                }, (e) => { state.isPatientsLoaded = true; app.verifyAuthRoute(); });
+                }
             },
 
             verifyAuthRoute: async () => {
-                if(!state.user.isAnonymous) {
+                if (!state.user.isAnonymous) {
                     try {
                         const snap = await get(ref(rtdbSite, 'site/doctors'));
                         const docs = snap.val() || [];
                         const dArr = Array.isArray(docs) ? docs.filter(Boolean) : Object.values(docs).filter(Boolean);
                         const mail = (state.user.email || "").toLowerCase().trim();
                         const match = dArr.find(d => d && d.gmail && d.gmail.toLowerCase().trim() === mail);
-                        if(match) { state.authRole = 'doctor'; state.currentDoctor = match; if(window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) state.viewMode = 'home'; }
-                        else { await signOut(auth); state.loginError = `Access Denied: Email (${mail}) not registered.`; state.viewMode = 'patient_login_form'; }
-                    } catch(e){}
-                    state.isCheckingSession = false; app.handleHashChange(); return;
+                        if (match) {
+                            state.authRole = 'doctor';
+                            state.currentDoctor = match;
+                            if (window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) {
+                                state.viewMode = 'home';
+                            }
+                        } else {
+                            await signOut(auth);
+                            state.authRole = null;
+                            state.loginError = `Access Denied: Email (${mail}) is not registered as a doctor in Admin Hub.`;
+                            state.viewMode = 'patient_login_form';
+                        }
+                    } catch (e) {
+                        state.loginError = 'Unable to verify doctor profile. Please try again.';
+                        state.viewMode = 'patient_login_form';
+                    }
+                    state.isCheckingSession = false;
+                    app.handleHashChange();
+                    return;
                 }
                 
                 try {
@@ -197,26 +330,29 @@
                     if (snap.exists()) {
                         const data = snap.data();
                         if (data.role === 'patient' && data.patientId) {
-                            state.authRole = 'patient'; state.activePatientId = data.patientId;
-                            if(!window.location.hash.startsWith('#/reports/')) {
-                                const pat = state.allPatients.find(p=>p.id===data.patientId);
-                                if(pat) window.location.hash = `#/reports/${pat.ipId}`;
+                            state.authRole = 'patient';
+                            state.activePatientId = data.patientId;
+                            if (!window.location.hash.startsWith('#/reports/')) {
+                                const pat = state.allPatients.find(p => p.id === data.patientId);
+                                if (pat) window.location.hash = `#/reports/${pat.ipId}`;
                                 state.viewMode = 'patient';
                             }
-                            state.isCheckingSession = false; app.handleHashChange(); return;
+                            state.isCheckingSession = false;
+                            app.handleHashChange();
+                            return;
                         }
                     }
-                } catch(e){}
+                } catch (e) {}
                 
-                if(!window.location.hash.startsWith('#/reports/')) state.viewMode = 'patient_login_form';
-                state.isCheckingSession = false; app.handleHashChange();
+                if (!window.location.hash.startsWith('#/reports/')) state.viewMode = 'patient_login_form';
+                state.isCheckingSession = false;
+                app.handleHashChange();
             },
 
             handleHashChange: () => {
                 const hash = window.location.hash;
                 if (hash.startsWith('#/reports/')) {
                     const upid = hash.replace('#/reports/', '');
-                    // Render form immediately for draft/new patients!
                     if (state.draftPatient && state.draftPatient.ipId === upid) { 
                         app.render(); 
                         return; 
@@ -224,13 +360,26 @@
                     if (state.allPatients.length > 0) {
                         const match = state.allPatients.find(p => p.ipId === upid);
                         if (match) {
-                            if (state.authRole === 'patient' && state.activePatientId !== match.id) { state.viewMode = 'patient_login_form'; } 
-                            else if (state.authRole === 'doctor' || state.authRole === 'patient') { state.activePatientId = match.id; state.viewMode = 'patient'; app.initPatientData(); } 
-                            else { state.patientLoginId = upid; state.viewMode = 'patient_login_form'; }
-                        } else { window.location.hash = ''; }
+                            if (state.authRole === 'patient' && state.activePatientId !== match.id) {
+                                state.viewMode = 'patient_login_form';
+                            } else if (state.authRole === 'doctor' || state.authRole === 'patient') {
+                                state.activePatientId = match.id;
+                                state.viewMode = 'patient';
+                                app.initPatientData();
+                            } else {
+                                state.patientLoginId = upid;
+                                state.viewMode = 'patient_login_form';
+                            }
+                        } else if (state.isPatientsLoaded) {
+                            window.location.hash = '';
+                        }
                     }
                 } else if (hash === '' || hash === '#/') {
-                    if (state.authRole === 'doctor') { state.viewMode = 'home'; state.activePatientId = null; state.draftPatient = null; }
+                    if (state.authRole === 'doctor') {
+                        state.viewMode = 'home';
+                        state.activePatientId = null;
+                        state.draftPatient = null;
+                    }
                 }
                 app.render();
             },
@@ -240,18 +389,28 @@
                 let rTables = active.reassessmentTables || [];
                 if (rTables.length === 0 && (active.trackedMetrics?.length > 0 || active.records?.length > 0)) {
                     rTables = [{ id: 'default-reassessment', title: 'Reassessment and progression tracking :-', trackedMetrics: active.trackedMetrics || [], records: active.records || [] }];
-                } else if (rTables.length === 0) { rTables = [{ id: generateId(), title: 'Progression Tracking', trackedMetrics: [], records: [] }]; }
+                } else if (rTables.length === 0) {
+                    rTables = [{ id: generateId(), title: 'Progression Tracking', trackedMetrics: [], records: [] }];
+                }
                 
                 state.formData = { 
-                    ...active, customTables: active.customTables || [], reassessmentTables: rTables, 
-                    treatmentNote: active.treatmentNote || '', reports: active.reports || [], 
-                    isPublished: active.isPublished || false, prescribedExercises: active.prescribedExercises || [], exerciseParams: active.exerciseParams || {}
+                    ...active,
+                    customTables: active.customTables || [],
+                    reassessmentTables: rTables, 
+                    treatmentNote: active.treatmentNote || '',
+                    reports: active.reports || [], 
+                    isPublished: active.isPublished || false,
+                    prescribedExercises: active.prescribedExercises || [],
+                    exerciseParams: active.exerciseParams || {}
                 };
             },
 
             // --- CONTROLLERS ---
             doctorLogin: async () => {
-                state.loginError = ""; app.render();
+                if (state.isSigningIn) return;
+                state.loginError = "";
+                state.isSigningIn = true;
+                app.render();
                 try {
                     await setPersistence(auth, browserLocalPersistence);
                     const res = await signInWithPopup(auth, googleProvider);
@@ -261,48 +420,87 @@
                     const mail = (res.user.email || "").toLowerCase().trim();
                     const match = dArr.find(d => d && d.gmail && d.gmail.toLowerCase().trim() === mail);
                     
-                    if(!match) { await signOut(auth); state.loginError = `Access Denied: Email (${mail}) not registered.`; }
-                    else { 
+                    if (!match) {
+                        await signOut(auth);
+                        state.authRole = null;
+                        state.loginError = `Access Denied: Email (${mail}) is not registered as a doctor.`;
+                    } else { 
                         state.currentDoctor = match; 
                         state.authRole = 'doctor'; 
-                        if(window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) {
+                        if (window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) {
                             state.viewMode = 'home';
                         } else {
+                            state.isSigningIn = false;
                             app.handleHashChange();
                             return;
                         }
                     }
+                } catch (e) {
+                    if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) {
+                        try {
+                            await signInWithRedirect(auth, googleProvider);
+                            return;
+                        } catch (redirectErr) {
+                            state.loginError = formatAuthError(redirectErr);
+                        }
+                    } else {
+                        state.loginError = formatAuthError(e);
+                    }
+                } finally {
+                    state.isSigningIn = false;
                     app.render();
-                } catch(e) { state.loginError = "Staff login failed."; app.render(); }
+                }
             },
             
             patientLogin: async (e) => {
-                e.preventDefault(); state.loginError = "";
+                e.preventDefault();
+                state.loginError = "";
                 const id = state.patientLoginId.toLowerCase().trim();
-                const ph = state.patientLoginPhone.trim();
+                const ph = state.patientLoginPhone.replace(/[^0-9]/g, '').trim();
                 const match = state.allPatients.find(p => {
                     const n = (p.name || '').toLowerCase().trim();
                     const ip = (p.ipId || '').toLowerCase().trim();
-                    return (ip === id || n === id) && (p.contact || '').trim() === ph;
+                    const dbPh = (p.contact || '').replace(/[^0-9]/g, '').trim();
+                    return (ip === id || n === id) && dbPh === ph;
                 });
-                if(match) {
-                    if(!match.isPublished) { state.loginError = "Record is under review."; app.render(); return; }
-                    state.authRole = 'patient'; state.activePatientId = match.id; state.viewMode = 'patient';
+                if (match) {
+                    if (!match.isPublished) {
+                        state.loginError = "Record is currently under review by your doctor.";
+                        app.render();
+                        return;
+                    }
+                    state.authRole = 'patient';
+                    state.activePatientId = match.id;
+                    state.viewMode = 'patient';
+                    app.initPatientData();
                     window.location.hash = `#/reports/${match.ipId}`;
-                    if(state.user) { try { await setDoc(doc(db, 'artifacts', appId, 'users', state.user.uid, 'preferences', 'loginState'), { role: 'patient', patientId: match.id }); } catch(err){} }
+                    if (state.user) {
+                        try {
+                            await setDoc(doc(db, 'artifacts', appId, 'users', state.user.uid, 'preferences', 'loginState'), { role: 'patient', patientId: match.id });
+                        } catch (err) {}
+                    }
                     app.render();
-                } else { state.loginError = "Record not found."; app.render(); }
+                } else {
+                    state.loginError = "Record not found. Please check your Name/UPID and Mobile Number.";
+                    app.render();
+                }
             },
 
             logout: async () => {
-                window.location.hash = ''; state.isCheckingSession = true;
-                if(state.user && state.user.isAnonymous) { try { await setDoc(doc(db, 'artifacts', appId, 'users', state.user.uid, 'preferences', 'loginState'), { role: null, patientId: null }); } catch(err){} }
-                try { await signOut(auth); } catch(err){}
+                window.location.hash = '';
+                state.isCheckingSession = true;
+                if (state.user && state.user.isAnonymous) {
+                    try {
+                        await setDoc(doc(db, 'artifacts', appId, 'users', state.user.uid, 'preferences', 'loginState'), { role: null, patientId: null });
+                    } catch (err) {}
+                }
+                try { await signOut(auth); } catch (err) {}
                 window.location.reload();
             },
 
             createPatient: () => {
-                let nid; do { nid = Math.floor(1000 + Math.random() * 9000).toString(); } while(state.allPatients.some(p => p.ipId === nid));
+                let nid;
+                do { nid = Math.floor(1000 + Math.random() * 9000).toString(); } while (state.allPatients.some(p => p.ipId === nid));
                 state.draftPatient = { 
                     id: generateId(), ipId: nid, doctorId: state.user.uid, doctorEmail: state.user.email,
                     doctorName: state.currentDoctor?.name || 'Dr. Arpan Das (PT)', doctorPhone: state.currentDoctor?.phone || '9641568109',
@@ -313,13 +511,14 @@
                 state.activePatientId = state.draftPatient.id; 
                 state.viewMode = 'patient'; 
                 app.initPatientData();
-                app.render(); // Instantly update view without waiting for hash delay
+                app.render();
                 window.location.hash = `#/reports/${nid}`;
             },
 
             savePatient: async () => {
-                if(state.authRole !== 'doctor') return;
-                state.isSaving = true; app.renderHeaderOnly();
+                if (state.authRole !== 'doctor' || !state.formData) return;
+                state.isSaving = true;
+                app.renderHeaderOnly();
                 try {
                     const toSave = { 
                         ...state.formData, doctorId: state.user.uid, doctorEmail: state.user.email,
@@ -327,101 +526,157 @@
                         doctorQual: state.currentDoctor?.qualification || 'BPT (KPC Medical College)', doctorDesignation: state.currentDoctor?.designation || 'Consultant Physiotherapist',
                         doctorReg: state.currentDoctor?.regNumber || 'Reg. No 202105633'
                     };
-                    delete toSave.trackedMetrics; delete toSave.records;
-                    if(toSave.customTables) toSave.customTables = toSave.customTables.map(t => ({ ...t, rows: JSON.stringify(t.rows) }));
-                    Object.keys(toSave).forEach(k => { if(toSave[k] === undefined) delete toSave[k]; });
+                    delete toSave.trackedMetrics;
+                    delete toSave.records;
+                    if (toSave.customTables) {
+                        toSave.customTables = toSave.customTables.map(t => ({ ...t, rows: JSON.stringify(t.rows) }));
+                    }
+                    Object.keys(toSave).forEach(k => { if (toSave[k] === undefined) delete toSave[k]; });
                     await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'patients', state.formData.id), toSave);
                     state.draftPatient = null;
-                } catch(e){}
-                setTimeout(() => { state.isSaving = false; app.renderHeaderOnly(); }, 500);
+                    showToast('Record saved successfully');
+                } catch (e) {
+                    showToast(`Failed to save: ${e.message}`, true);
+                } finally {
+                    setTimeout(() => {
+                        state.isSaving = false;
+                        app.renderHeaderOnly();
+                    }, 300);
+                }
             },
 
             // --- FORM BINDINGS ---
             updateField: (f, v) => { state.formData[f] = v; },
             autoResize: (el) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; },
             setTab: (t) => { state.activeTab = t; app.render(); },
-            togglePublish: () => { if(state.authRole === 'patient') return; state.formData.isPublished = !state.formData.isPublished; app.savePatient(); app.render(); },
-            copyLink: () => { navigator.clipboard.writeText(`${window.location.origin}/prescription#/${state.formData.id}`).then(() => { state.showLinkCopied = true; app.render(); setTimeout(() => { state.showLinkCopied = false; app.render(); }, 2000); }); },
-            openWhatsApp: () => { if(!state.formData.contact) return alert("No phone number saved."); window.open(`https://wa.me/91${state.formData.contact.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${state.formData.name}, here is your updated prescription: ${window.location.origin}/prescription#/${state.formData.id}`)}`, '_blank'); },
+            togglePublish: async () => {
+                if (state.authRole === 'patient') return;
+                state.formData.isPublished = !state.formData.isPublished;
+                app.render();
+                await app.savePatient();
+                app.render();
+            },
+            copyLink: () => {
+                const url = `${window.location.origin}/prescription.html#/${state.formData.id}`;
+                navigator.clipboard.writeText(url).then(() => {
+                    state.showLinkCopied = true;
+                    showToast('Prescription link copied!');
+                    app.render();
+                    setTimeout(() => { state.showLinkCopied = false; app.render(); }, 2000);
+                }).catch(() => {
+                    showToast('Unable to copy link', true);
+                });
+            },
+            openWhatsApp: () => {
+                const digits = (state.formData.contact || '').replace(/[^0-9]/g, '');
+                if (!digits) {
+                    showToast('Please enter a patient phone number first', true);
+                    return;
+                }
+                const targetPhone = digits.length === 10 ? `91${digits}` : digits;
+                const link = `${window.location.origin}/prescription.html#/${state.formData.id}`;
+                window.open(`https://wa.me/${targetPhone}?text=${encodeURIComponent(`Hello ${state.formData.name || 'Patient'}, here is your updated prescription (UPID #${state.formData.ipId}): ${link}`)}`, '_blank');
+            },
             
             // Custom Tables
             addCustomTable: (sec) => { state.formData.customTables.push({ id: generateId(), section: sec, title: '', headers: ['Col 1', 'Col 2'], rows: [['', '']] }); app.render(); },
             removeCustomTable: (id) => { state.formData.customTables = state.formData.customTables.filter(t => t.id !== id); app.render(); },
-            updCTitle: (id, v) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) t.title = v; },
-            updCHeader: (id, idx, v) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) t.headers[idx] = v; },
-            updCCell: (id, rIdx, cIdx, v) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) t.rows[rIdx][cIdx] = v; },
-            addCRow: (id) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) t.rows.push(Array(t.headers.length).fill('')); app.render(); },
-            addCCol: (id) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) { t.headers.push('New Col'); t.rows.forEach(r => r.push('')); } app.render(); },
-            removeCRow: (id, idx) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) t.rows.splice(idx,1); app.render(); },
-            removeCCol: (id, idx) => { const t = state.formData.customTables.find(x=>x.id===id); if(t) { t.headers.splice(idx,1); t.rows.forEach(r => r.splice(idx,1)); } app.render(); },
+            updCTitle: (id, v) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.title = v; },
+            updCHeader: (id, idx, v) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.headers[idx] = v; },
+            updCCell: (id, rIdx, cIdx, v) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.rows[rIdx][cIdx] = v; },
+            addCRow: (id) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.rows.push(Array(t.headers.length).fill('')); app.render(); },
+            addCCol: (id) => { const t = state.formData.customTables.find(x => x.id === id); if (t) { t.headers.push('New Col'); t.rows.forEach(r => r.push('')); } app.render(); },
+            removeCRow: (id, idx) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.rows.splice(idx, 1); app.render(); },
+            removeCCol: (id, idx) => { const t = state.formData.customTables.find(x => x.id === id); if (t) { t.headers.splice(idx, 1); t.rows.forEach(r => r.splice(idx, 1)); } app.render(); },
 
             // Reassessment Tables
             addRTable: () => { state.formData.reassessmentTables.push({ id: generateId(), title: 'Progression Tracking', trackedMetrics: [], records: [] }); app.render(); },
             removeRTable: (id) => { state.formData.reassessmentTables = state.formData.reassessmentTables.filter(t => t.id !== id); app.render(); },
-            updRTitle: (id, v) => { const t = state.formData.reassessmentTables.find(x=>x.id===id); if(t) t.title = v; },
-            addRRow: (id) => { const t = state.formData.reassessmentTables.find(x=>x.id===id); if(t) t.records.push({ id: generateId(), date: new Date().toISOString().split('T')[0], values: {} }); app.render(); },
-            removeRRow: (tId, rId) => { const t = state.formData.reassessmentTables.find(x=>x.id===tId); if(t) t.records = t.records.filter(r=>r.id!==rId); app.render(); },
-            updRDate: (tId, rId, v) => { const t = state.formData.reassessmentTables.find(x=>x.id===tId); if(t) { const r = t.records.find(x=>x.id===rId); if(r) r.date = v; } },
-            updRCell: (tId, rId, mId, v) => { const t = state.formData.reassessmentTables.find(x=>x.id===tId); if(t) { const r = t.records.find(x=>x.id===rId); if(r) r.values[mId] = v; } },
-            updRMultiCell: (tId, rId, mId, sub, v) => { const t = state.formData.reassessmentTables.find(x=>x.id===tId); if(t) { const r = t.records.find(x=>x.id===rId); if(r) { if(!r.values[mId]) r.values[mId]={}; r.values[mId][sub]=v; } } },
-            removeRMetric: (tId, mId) => { const t = state.formData.reassessmentTables.find(x=>x.id===tId); if(t) { t.trackedMetrics = t.trackedMetrics.filter(m=>m.id!==mId); t.records.forEach(r=>delete r.values[mId]); app.render(); } },
+            updRTitle: (id, v) => { const t = state.formData.reassessmentTables.find(x => x.id === id); if (t) t.title = v; },
+            addRRow: (id) => { const t = state.formData.reassessmentTables.find(x => x.id === id); if (t) t.records.push({ id: generateId(), date: new Date().toISOString().split('T')[0], values: {} }); app.render(); },
+            removeRRow: (tId, rId) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) t.records = t.records.filter(r => r.id !== rId); app.render(); },
+            updRDate: (tId, rId, v) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { const r = t.records.find(x => x.id === rId); if (r) r.date = v; } },
+            updRCell: (tId, rId, mId, v) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { const r = t.records.find(x => x.id === rId); if (r) r.values[mId] = v; } },
+            updRMultiCell: (tId, rId, mId, sub, v) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { const r = t.records.find(x => x.id === rId); if (r) { if (!r.values[mId]) r.values[mId] = {}; r.values[mId][sub] = v; } } },
+            removeRMetric: (tId, mId) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { t.trackedMetrics = t.trackedMetrics.filter(m => m.id !== mId); t.records.forEach(r => delete r.values[mId]); app.render(); } },
 
             // Metric Modal
             openMModal: (tId) => { state.activeReassessmentTableId = tId; state.isMetricModalOpen = true; app.render(); },
             closeMModal: () => { state.isMetricModalOpen = false; app.render(); },
-            updMState: (f, v) => { state.modal[f] = v; if(f==='joint') state.modal.moveIdx = 0; document.getElementById('modal-content').innerHTML = app.getModalInnerHtml(); },
+            updMState: (f, v) => { state.modal[f] = v; if (f === 'joint') state.modal.moveIdx = 0; document.getElementById('modal-content').innerHTML = app.getModalInnerHtml(); },
             addMetric: () => {
                 const { type, romMode, joint, moveIdx, side, customName, col1, col2 } = state.modal;
-                let title = '', norm = '', isBi = false; const mv = JOINTS_DATA[joint][moveIdx];
-                if(type==='ROM'){ title=`${romMode} ${joint} ${mv.name}`; norm=mv.normal; isBi=mv.type==='bilateral'; }
-                else if(type==='ROM with VAS'){ title=`${joint} ${mv.name}`; norm=mv.normal; if(mv.type==='bilateral') title+=` (${side})`; isBi=false; }
-                else if(type==='MMT'){ title=`${joint} ${mv.name}`; isBi=mv.type==='bilateral'; norm='5/5'; }
-                else if(type==='VAS'){ title=customName||'VAS'; isBi=false; norm='0-10'; }
-                else if(type==='Custom 2-Column'){ title=customName||'Custom Tracker'; isBi=false; }
-                else { title=customName||'Custom Column'; isBi=false; norm=''; }
-                const t = state.formData.reassessmentTables.find(x=>x.id===state.activeReassessmentTableId);
-                if(t) t.trackedMetrics.push({ id: generateId(), type, title, isBilateral: isBi, normal: norm, romMode, col1, col2 });
+                let title = '', norm = '', isBi = false;
+                const mv = JOINTS_DATA[joint][moveIdx];
+                if (type === 'ROM') { title = `${romMode} ${joint} ${mv.name}`; norm = mv.normal; isBi = mv.type === 'bilateral'; }
+                else if (type === 'ROM with VAS') { title = `${joint} ${mv.name}`; norm = mv.normal; if (mv.type === 'bilateral') title += ` (${side})`; isBi = false; }
+                else if (type === 'MMT') { title = `${joint} ${mv.name}`; isBi = mv.type === 'bilateral'; norm = '5/5'; }
+                else if (type === 'VAS') { title = customName || 'VAS'; isBi = false; norm = '0-10'; }
+                else if (type === 'Custom 2-Column') { title = customName || 'Custom Tracker'; isBi = false; }
+                else { title = customName || 'Custom Column'; isBi = false; norm = ''; }
+                const t = state.formData.reassessmentTables.find(x => x.id === state.activeReassessmentTableId);
+                if (t) t.trackedMetrics.push({ id: generateId(), type, title, isBilateral: isBi, normal: norm, romMode, col1, col2 });
                 app.closeMModal();
             },
 
             // Exercises
             searchEx: (v) => { state.exSearchQuery = v; document.getElementById('ex-list').innerHTML = app.getExListHtml(); },
             toggleEx: (id) => {
-                if(state.authRole==='patient') return;
+                if (state.authRole === 'patient') return;
                 const idx = state.formData.prescribedExercises.indexOf(id);
-                if(idx > -1) { state.formData.prescribedExercises.splice(idx,1); delete state.formData.exerciseParams[id]; }
-                else { state.formData.prescribedExercises.push(id); state.formData.exerciseParams[id] = { reps:'10', sets:'3', freq:'2x/Day', note:'' }; }
+                if (idx > -1) { state.formData.prescribedExercises.splice(idx, 1); delete state.formData.exerciseParams[id]; }
+                else { state.formData.prescribedExercises.push(id); state.formData.exerciseParams[id] = { reps: '10', sets: '3', freq: '2x/Day', note: '' }; }
                 app.render(); 
             },
-            updExParam: (id, f, v) => { if(state.formData.exerciseParams[id]) state.formData.exerciseParams[id][f] = v; },
+            updExParam: (id, f, v) => { if (state.formData.exerciseParams[id]) state.formData.exerciseParams[id][f] = v; },
 
             // Reports
             uploadFile: async (e) => {
-                const file = e.target.files[0]; if(!file) return;
-                state.isUploading = true; app.render();
-                const fd = new FormData(); fd.append('file', file); fd.append('upload_preset', 'physiocare_preset');
+                const file = e.target.files[0];
+                if (!file) return;
+                state.isUploading = true;
+                app.render();
+                const fd = new FormData();
+                fd.append('file', file);
+                fd.append('upload_preset', 'physiocare_preset');
                 try {
                     const res = await fetch(`https://api.cloudinary.com/v1_1/desvmq2l9/auto/upload`, { method: 'POST', body: fd });
                     const data = await res.json();
-                    if(data.secure_url) { if(!state.formData.reports) state.formData.reports=[]; state.formData.reports.push({ id: generateId(), url: data.secure_url, name: file.name, type: file.type||'unknown', date: new Date().toISOString() }); }
-                    else alert('Upload Failed');
-                } catch(err){}
-                state.isUploading = false; app.render();
+                    if (data.secure_url) {
+                        if (!state.formData.reports) state.formData.reports = [];
+                        state.formData.reports.push({ id: generateId(), url: data.secure_url, name: file.name, type: file.type || 'unknown', date: new Date().toISOString() });
+                        showToast('Report uploaded');
+                    } else {
+                        showToast(data.error?.message || 'Upload failed', true);
+                    }
+                } catch (err) {
+                    showToast('Network error during upload', true);
+                } finally {
+                    state.isUploading = false;
+                    app.render();
+                }
             },
-            removeReport: (id) => { if(confirm('Remove?')) { state.formData.reports = state.formData.reports.filter(r=>r.id!==id); app.render(); } },
+            removeReport: async (id) => {
+                const confirmed = await showConfirm('Remove Report?', 'This attached report will be removed from this record.');
+                if (confirmed) {
+                    state.formData.reports = state.formData.reports.filter(r => r.id !== id);
+                    app.render();
+                }
+            },
 
             // --- VIEW GENERATORS ---
             render: () => {
                 const root = document.getElementById('root');
-                if(state.isConnecting || state.isCheckingSession) {
-                    root.innerHTML = `<div style="height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;font-family:sans-serif;color:#1e3a8a;"><div class="native-loader"></div><div style="font-weight:bold;font-size:1.1rem;">Loading PhysioCare...</div></div>`; return;
+                if (state.isConnecting || state.isCheckingSession) {
+                    root.innerHTML = `<div style="height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;font-family:sans-serif;color:#1e3a8a;"><div class="native-loader"></div><div style="font-weight:bold;font-size:1.1rem;">Loading PhysioCare...</div></div>`;
+                    return;
                 }
                 
-                if(state.viewMode === 'patient_login_form') {
+                if (state.viewMode === 'patient_login_form') {
                     root.innerHTML = `
                     <div class="min-h-screen bg-appbg flex flex-col items-center justify-center p-4 relative">
-                        <button onclick="app.doctorLogin()" class="absolute top-4 right-4 flex items-center gap-1.5 bg-white border border-slate-200 text-navy px-3 py-1.5 rounded-full text-xs font-bold shadow-sm hover:bg-slate-50">
-                            <i class="ph-bold ph-stethoscope"></i> Staff
+                        <button onclick="app.doctorLogin()" ${state.isSigningIn ? 'disabled' : ''} class="absolute top-4 right-4 flex items-center gap-1.5 bg-white border border-slate-200 text-navy px-3 py-1.5 rounded-full text-xs font-bold shadow-sm hover:bg-slate-50 disabled:opacity-60">
+                            <i class="ph-bold ph-stethoscope"></i> ${state.isSigningIn ? 'Connecting...' : 'Staff'}
                         </button>
                         <div class="max-w-sm w-full bg-surface rounded-xl shadow-soft border border-slate-200 p-6">
                             <div class="text-center mb-6">
@@ -429,15 +684,15 @@
                                 <h1 class="text-xl font-bold text-navy">Patient Records</h1>
                             </div>
                             <form onsubmit="app.patientLogin(event)" class="space-y-4">
-                                ${state.loginError ? `<div class="p-2 bg-red-50 text-red-600 text-xs rounded border border-red-100">${esc(state.loginError)}</div>` : ''}
+                                ${state.loginError ? `<div class="p-2.5 bg-red-50 text-red-600 text-xs rounded-lg border border-red-200 leading-relaxed font-medium">${esc(state.loginError)}</div>` : ''}
                                 <div class="space-y-1"><label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Patient Name or UPID</label><input type="text" required value="${esc(state.patientLoginId)}" oninput="state.patientLoginId=this.value" placeholder="e.g. John or 4092" class="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-azure focus:ring-1 focus:ring-azure" /></div>
                                 <div class="space-y-1"><label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Mobile Number</label><input type="tel" required value="${esc(state.patientLoginPhone)}" oninput="state.patientLoginPhone=this.value" placeholder="9876543210" class="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-azure focus:ring-1 focus:ring-azure" /></div>
                                 <button type="submit" class="w-full bg-azure text-white font-bold py-2.5 rounded-md hover:bg-navy shadow-sm mt-2 text-sm">View Records</button>
                             </form>
                         </div>
                     </div>`;
-                } else if(state.viewMode === 'home') {
-                    const docsPts = state.allPatients.filter(p => p.doctorId === state.user?.uid || p.doctorEmail === state.user?.email);
+                } else if (state.viewMode === 'home') {
+                    const docsPts = state.allPatients.filter(p => p.doctorId === state.user?.uid || (p.doctorEmail && state.user?.email && p.doctorEmail.toLowerCase() === state.user.email.toLowerCase()));
                     const q = state.searchQuery.toLowerCase();
                     const pts = docsPts.filter(p => (p.ipId||'').toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.contact||'').includes(q) || (p.diagnosis||'').toLowerCase().includes(q));
                     
@@ -448,7 +703,7 @@
                                 <div class="flex items-center gap-1.5 text-navy"><i class="ph-bold ph-activity text-xl text-azure"></i><h1 class="text-base font-bold tracking-tight">Records</h1></div>
                                 <div class="flex items-center gap-2">
                                     <button onclick="app.createPatient()" class="flex items-center gap-1 bg-azure text-white px-3 py-1.5 rounded-md text-xs font-bold hover:bg-navy shadow-sm"><i class="ph-bold ph-plus"></i> New</button>
-                                    <button onclick="app.logout()" class="flex items-center justify-center w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 ml-1"><i class="ph-bold ph-sign-out text-sm"></i></button>
+                                    <button onclick="app.logout()" class="flex items-center justify-center w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 ml-1" title="Sign Out"><i class="ph-bold ph-sign-out text-sm"></i></button>
                                 </div>
                             </div>
                         </header>
@@ -462,7 +717,7 @@
                                     <thead><tr class="bg-slate-50 border-b border-slate-200 text-left text-[10px] text-slate-500 uppercase tracking-wider font-bold"><th class="py-3 px-3 w-14">ID</th><th class="py-3 px-3 w-40">Patient</th><th class="py-3 px-3">Diagnosis</th><th class="py-3 px-3 w-20 text-center">Status</th></tr></thead>
                                     <tbody>
                                         ${pts.length===0 ? `<tr><td colspan="4" class="py-8 text-center text-xs text-slate-400 font-medium">No records found.</td></tr>` : pts.map(p => `
-                                            <tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onclick="window.location.hash='#/reports/${p.ipId}'">
+                                            <tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onclick="window.location.hash='#/reports/${esc(p.ipId)}'">
                                                 <td class="py-3 px-3 text-xs font-bold text-azure align-top">#${esc(p.ipId)}</td>
                                                 <td class="py-3 px-3 align-top"><div class="font-bold text-sm text-slate-800 leading-tight">${esc(p.name)||'Unnamed'}</div><div class="text-[10px] text-slate-500 mt-0.5">${esc(p.contact)||'-'}</div></td>
                                                 <td class="py-3 px-3 text-xs text-slate-600 align-top">${p.diagnosis ? esc(p.diagnosis) : `<span class="text-slate-300 italic">None</span>`}</td>
@@ -474,7 +729,7 @@
                             </div></div>
                         </main>
                     </div>`;
-                } else if(state.viewMode === 'patient') {
+                } else if (state.viewMode === 'patient') {
                     const rO = state.authRole === 'patient';
                     const fd = state.formData;
                     
@@ -483,7 +738,7 @@
                         <header id="patient-header" class="bg-white/95 backdrop-blur-md shadow-sm border-b border-slate-200 sticky top-0 z-10 h-[50px] flex items-center px-2 sm:px-3 mb-3 w-full print:hidden">
                             ${app.getHeaderHtml(rO)}
                         </header>
-                        <div class="w-full space-y-3 animate-in fade-in print:hidden max-w-6xl mx-auto px-2 sm:px-4">
+                        <div class="w-full space-y-3 animate-in fade-in print:hidden max-w-6xl mx-auto px-2 sm:px-4 pb-8">
                             <div class="flex flex-wrap justify-between items-center gap-2 px-1 mb-2">
                                 <div class="toggle-container w-[160px] sm:w-[200px]">
                                     <div class="toggle-slider" style="transform: ${state.activeTab==='rx' ? 'translateX(0)' : 'translateX(100%)'}"></div>
@@ -492,7 +747,7 @@
                                 </div>
                                 <div class="flex items-center gap-1.5 ml-auto">
                                     ${state.authRole === 'doctor' ? `
-                                        <button onclick="app.openWhatsApp()" class="flex items-center justify-center w-7 h-7 bg-[#25D366] text-white rounded border border-[#20b957] hover:bg-[#20b957] shadow-sm"><i class="ph-bold ph-whatsapp-logo"></i></button>
+                                        <button onclick="app.openWhatsApp()" class="flex items-center justify-center w-7 h-7 bg-[#25D366] text-white rounded border border-[#20b957] hover:bg-[#20b957] shadow-sm" title="Send via WhatsApp"><i class="ph-bold ph-whatsapp-logo"></i></button>
                                         <button onclick="app.copyLink()" class="flex items-center gap-1 px-2 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 shadow-sm relative text-[10px] font-bold"><i class="ph-bold ph-link"></i> Share ${state.showLinkCopied ? `<span class="absolute -top-6 left-1/2 -translate-x-1/2 bg-navy text-white px-1.5 py-0.5 rounded text-[9px] whitespace-nowrap">Copied!</span>` : ''}</button>
                                         <button onclick="app.togglePublish()" class="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold border shadow-sm ${fd.isPublished ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">${fd.isPublished ? `<i class="ph-fill ph-check-circle"></i> Published` : `<i class="ph-fill ph-lock-key"></i> Draft`}</button>
                                     ` : ''}
@@ -512,7 +767,7 @@
 
             renderHeaderOnly: () => {
                 const head = document.getElementById('patient-header');
-                if(head) head.innerHTML = app.getHeaderHtml(state.authRole === 'patient');
+                if (head) head.innerHTML = app.getHeaderHtml(state.authRole === 'patient');
             },
 
             getHeaderHtml: (rO) => `
@@ -524,23 +779,23 @@
                             <input type="date" ${rO?'disabled':''} value="${esc(state.formData.date)}" onchange="app.updateField('date', this.value)" class="text-[10px] sm:text-xs font-bold outline-none bg-transparent w-[85px] sm:w-[95px] ${rO?'text-navy':'text-slate-800'}" />
                         </div>
                         <button class="flex items-center gap-1 px-2 sm:px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-md text-xs font-bold hover:bg-slate-50 shadow-sm" onclick="window.print()"><i class="ph-bold ph-printer text-sm"></i> <span class="hidden sm:inline">Print</span></button>
-                        ${!rO ? `<button onclick="app.savePatient()" class="flex items-center gap-1 px-3 sm:px-4 py-1.5 bg-azure text-white rounded-md text-xs font-bold hover:bg-navy shadow-sm"><i class="ph-bold ph-floppy-disk text-sm"></i> Save ${state.isSaving ? '...' : ''}</button>` : ''}
+                        ${!rO ? `<button onclick="app.savePatient()" ${state.isSaving ? 'disabled' : ''} class="flex items-center gap-1 px-3 sm:px-4 py-1.5 bg-azure text-white rounded-md text-xs font-bold hover:bg-navy shadow-sm disabled:opacity-60"><i class="ph-bold ph-floppy-disk text-sm"></i> Save ${state.isSaving ? '...' : ''}</button>` : ''}
                     </div>
                 </div>`,
 
             getCTableHtml: (t, rO) => `
                 <div class="w-fit max-w-full bg-white border border-slate-200 rounded-lg shadow-sm overflow-x-auto print:border-none print:shadow-none print-break-inside-avoid print:overflow-visible">
                     <div class="bg-ice/30 px-2 py-1.5 flex items-center justify-between border-b border-slate-200 print:bg-transparent print:px-0 ${t.title ? 'print:border-b print:border-[#1e40af]' : 'print:border-none print:p-0'}">
-                        <div contenteditable="${!rO}" onblur="app.updCTitle('${t.id}', this.innerText)" class="font-bold text-[13px] text-navy outline-none editable-cell w-auto print:text-[#1e40af] print:text-[18px] ${!t.title && rO ? 'hidden' : ''}" data-placeholder="${rO?'':'Table Title'}">${esc(t.title)}</div>
-                        ${!rO ? `<div class="flex gap-1 print:hidden ml-3"><button onclick="app.addCCol('${t.id}')" class="text-[10px] bg-white border border-slate-300 text-slate-600 px-1.5 py-0.5 rounded">+ Col</button><button onclick="app.addCRow('${t.id}')" class="text-[10px] bg-white border border-slate-300 text-slate-600 px-1.5 py-0.5 rounded">+ Row</button><button onclick="app.removeCustomTable('${t.id}')" class="text-[10px] text-red-500 px-1.5 py-0.5"><i class="ph-bold ph-trash"></i></button></div>` : ''}
+                        <div contenteditable="${!rO}" onblur="app.updCTitle('${esc(t.id)}', this.innerText)" class="font-bold text-[13px] text-navy outline-none editable-cell w-auto print:text-[#1e40af] print:text-[18px] ${!t.title && rO ? 'hidden' : ''}" data-placeholder="${rO?'':'Table Title'}">${esc(t.title)}</div>
+                        ${!rO ? `<div class="flex gap-1 print:hidden ml-3"><button onclick="app.addCCol('${esc(t.id)}')" class="text-[10px] bg-white border border-slate-300 text-slate-600 px-1.5 py-0.5 rounded">+ Col</button><button onclick="app.addCRow('${esc(t.id)}')" class="text-[10px] bg-white border border-slate-300 text-slate-600 px-1.5 py-0.5 rounded">+ Row</button><button onclick="app.removeCustomTable('${esc(t.id)}')" class="text-[10px] text-red-500 px-1.5 py-0.5"><i class="ph-bold ph-trash"></i></button></div>` : ''}
                     </div>
                     <div class="p-1.5 print:p-0 print:mt-2">
                         <table class="w-auto min-w-[150px] text-left border-collapse table-auto print:border print:border-[#1e40af]">
                             <thead><tr>
                                 ${t.headers.map((h,i) => `
                                     <th class="relative group border border-slate-200 p-0 bg-slate-50 print:border print:border-[#1e40af] print:bg-blue-50/30 print-break-inside-avoid">
-                                        <div contenteditable="${!rO}" onblur="app.updCHeader('${t.id}', ${i}, this.innerText)" class="editable-cell font-bold text-navy text-[11px] p-1.5 print:text-[#1e40af] print:font-bold print:text-[16px] ${rO?'cursor-default':''}" data-placeholder="Header">${esc(h)}</div>
-                                        ${!rO && t.headers.length>1 ? `<button onclick="app.removeCCol('${t.id}', ${i})" class="absolute -top-1.5 -right-1.5 bg-red-100 text-red-600 rounded-full w-3.5 h-3.5 flex items-center justify-center opacity-0 group-hover:opacity-100 print:hidden text-[8px] z-10"><i class="ph-bold ph-x"></i></button>` : ''}
+                                        <div contenteditable="${!rO}" onblur="app.updCHeader('${esc(t.id)}', ${i}, this.innerText)" class="editable-cell font-bold text-navy text-[11px] p-1.5 print:text-[#1e40af] print:font-bold print:text-[16px] ${rO?'cursor-default':''}" data-placeholder="Header">${esc(h)}</div>
+                                        ${!rO && t.headers.length>1 ? `<button onclick="app.removeCCol('${esc(t.id)}', ${i})" class="absolute -top-1.5 -right-1.5 bg-red-100 text-red-600 rounded-full w-3.5 h-3.5 flex items-center justify-center opacity-0 group-hover:opacity-100 print:hidden text-[8px] z-10"><i class="ph-bold ph-x"></i></button>` : ''}
                                     </th>`).join('')}
                                 ${!rO ? `<th class="w-6 border-none print:hidden"></th>` : ''}
                             </tr></thead>
@@ -549,9 +804,9 @@
                                     <tr class="group print-break-inside-avoid">
                                         ${r.map((c, ci) => `
                                             <td class="border border-slate-200 p-0 align-top print:border print:border-[#1e40af]">
-                                                <div contenteditable="${!rO}" onblur="app.updCCell('${t.id}', ${ri}, ${ci}, this.innerText)" class="editable-cell text-slate-700 text-[11px] p-1.5 min-h-[28px] print:text-slate-900 print:min-h-0 print:py-1.5 print:px-2.5 print:text-[16px] ${rO?'min-h-[auto] cursor-default':''}">${esc(c)}</div>
+                                                <div contenteditable="${!rO}" onblur="app.updCCell('${esc(t.id)}', ${ri}, ${ci}, this.innerText)" class="editable-cell text-slate-700 text-[11px] p-1.5 min-h-[28px] print:text-slate-900 print:min-h-0 print:py-1.5 print:px-2.5 print:text-[16px] ${rO?'min-h-[auto] cursor-default':''}">${esc(c)}</div>
                                             </td>`).join('')}
-                                        ${!rO ? `<td class="w-6 text-center border-none p-0 align-middle print:hidden">${t.rows.length>1?`<button onclick="app.removeCRow('${t.id}', ${ri})" class="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 p-0.5"><i class="ph-bold ph-trash text-[10px]"></i></button>`:''}</td>` : ''}
+                                        ${!rO ? `<td class="w-6 text-center border-none p-0 align-middle print:hidden">${t.rows.length>1?`<button onclick="app.removeCRow('${esc(t.id)}', ${ri})" class="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 p-0.5"><i class="ph-bold ph-trash text-[10px]"></i></button>`:''}</td>` : ''}
                                     </tr>`).join('')}
                             </tbody>
                         </table>
@@ -595,9 +850,9 @@
                     <div class="flex items-center justify-between mb-2"><h2 class="font-bold text-purple-700 text-sm"><i class="ph-fill ph-folder-open"></i> Reports</h2>${!rO ? `<div><input type="file" id="f-upload" onchange="app.uploadFile(event)" class="hidden" accept="image/*,application/pdf" /><button onclick="document.getElementById('f-upload').click()" ${state.isUploading?'disabled':''} class="text-[10px] font-bold bg-purple-50 text-purple-700 px-2 py-1 rounded hover:bg-purple-100">${state.isUploading?'Uploading...':'+ File'}</button></div>` : ''}</div>
                     ${fd.reports && fd.reports.length > 0 ? `<div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">${fd.reports.map(r=>`
                         <div class="relative group border border-slate-200 rounded bg-slate-50 flex flex-col">
-                            <div class="h-16 flex items-center justify-center overflow-hidden">${r.type.startsWith('image/') ? `<img src="${r.url}" class="w-full h-full object-cover" />` : `<i class="ph-fill text-2xl ${r.type.includes('pdf')?'ph-file-pdf text-red-400':'ph-file text-slate-400'}"></i>`}</div>
-                            <a href="${r.url}" target="_blank" class="p-1 truncate text-[10px] font-bold text-navy text-center bg-white border-t border-slate-100">${esc(r.name)}</a>
-                            ${!rO ? `<button onclick="app.removeReport('${r.id}')" class="absolute top-1 right-1 bg-white/90 text-red-500 p-0.5 rounded opacity-0 group-hover:opacity-100"><i class="ph-bold ph-x text-[10px]"></i></button>` : ''}
+                            <div class="h-16 flex items-center justify-center overflow-hidden">${r.type.startsWith('image/') ? `<img src="${esc(r.url)}" class="w-full h-full object-cover" />` : `<i class="ph-fill text-2xl ${r.type.includes('pdf')?'ph-file-pdf text-red-400':'ph-file text-slate-400'}"></i>`}</div>
+                            <a href="${esc(r.url)}" target="_blank" class="p-1 truncate text-[10px] font-bold text-navy text-center bg-white border-t border-slate-100">${esc(r.name)}</a>
+                            ${!rO ? `<button onclick="app.removeReport('${esc(r.id)}')" class="absolute top-1 right-1 bg-white/90 text-red-500 p-0.5 rounded opacity-0 group-hover:opacity-100"><i class="ph-bold ph-x text-[10px]"></i></button>` : ''}
                         </div>`).join('')}</div>` : `<p class="text-xs text-slate-400">No reports attached.</p>`}
                 </section>
 
@@ -608,8 +863,8 @@
                     ${fd.reassessmentTables.map(rt => `
                         <section class="bg-surface rounded-xl shadow-soft border border-slate-200 overflow-hidden">
                             <div class="p-2.5 bg-slate-50 border-b border-slate-200 flex justify-between gap-2 items-center">
-                                <div contenteditable="${!rO}" onblur="app.updRTitle('${rt.id}', this.innerText)" class="font-bold text-xs text-navy outline-none ${rO?'':'border-b border-dashed border-blue-200'}">${esc(rt.title)}</div>
-                                ${!rO ? `<div class="flex gap-1">${fd.reassessmentTables.length>1 ? `<button onclick="app.removeRTable('${rt.id}')" class="text-red-500 px-1.5 py-0.5 rounded text-[10px] font-bold"><i class="ph-bold ph-trash"></i></button>` : ''}<button onclick="app.openMModal('${rt.id}')" class="bg-navy text-white px-2 py-1 rounded text-[10px] font-bold">+ Col</button></div>` : ''}
+                                <div contenteditable="${!rO}" onblur="app.updRTitle('${esc(rt.id)}', this.innerText)" class="font-bold text-xs text-navy outline-none ${rO?'':'border-b border-dashed border-blue-200'}">${esc(rt.title)}</div>
+                                ${!rO ? `<div class="flex gap-1">${fd.reassessmentTables.length>1 ? `<button onclick="app.removeRTable('${esc(rt.id)}')" class="text-red-500 px-1.5 py-0.5 rounded text-[10px] font-bold"><i class="ph-bold ph-trash"></i></button>` : ''}<button onclick="app.openMModal('${esc(rt.id)}')" class="bg-navy text-white px-2 py-1 rounded text-[10px] font-bold">+ Col</button></div>` : ''}
                             </div>
                             ${rt.trackedMetrics.length > 0 ? `
                                 <div class="overflow-x-auto p-2 bg-white h-scroll">
@@ -619,8 +874,8 @@
                                             ${rt.trackedMetrics.map(m => `
                                                 <th class="text-left font-bold text-navy border border-slate-200 p-0 bg-slate-50 group min-w-[70px]">
                                                     <div class="flex justify-between p-1">
-                                                        <div class="flex flex-col leading-tight"><span class="text-[8px] text-slate-400 uppercase">${m.type}</span><span class="text-[10px]">${m.title}</span></div>
-                                                        ${!rO ? `<button onclick="app.removeRMetric('${rt.id}', '${m.id}')" class="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 p-0"><i class="ph-bold ph-x text-[10px]"></i></button>` : ''}
+                                                        <div class="flex flex-col leading-tight"><span class="text-[8px] text-slate-400 uppercase">${esc(m.type)}</span><span class="text-[10px]">${esc(m.title)}</span></div>
+                                                        ${!rO ? `<button onclick="app.removeRMetric('${esc(rt.id)}', '${esc(m.id)}')" class="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 p-0"><i class="ph-bold ph-x text-[10px]"></i></button>` : ''}
                                                     </div>
                                                     ${m.isBilateral && (m.type==='ROM'||m.type==='MMT') ? `<div class="flex w-full border-t border-slate-200 text-[9px] bg-white"><div class="flex-1 py-0.5 text-center border-r border-slate-200">R</div><div class="flex-1 py-0.5 text-center">L</div></div>` : ''}
                                                     ${m.type==='ROM with VAS' ? `<div class="flex w-full border-t border-slate-200 text-[9px] bg-white"><div class="flex-1 py-0.5 text-center border-r border-slate-200">VAS</div><div class="flex-1 py-0.5 text-center">${m.romMode==='Passive'?'PROM':'AROM'}</div></div>` : ''}
@@ -632,18 +887,19 @@
                                         <tbody>
                                             ${rt.records.map(rec => `
                                                 <tr class="border-b border-slate-200">
-                                                    <td class="p-0 border border-slate-200 bg-white"><input type="date" ${rO?'disabled':''} value="${rec.date}" onchange="app.updRDate('${rt.id}', '${rec.id}', this.value)" class="w-full h-full min-h-[28px] px-1 text-[10px] font-bold outline-none bg-transparent" /></td>
+                                                    <td class="p-0 border border-slate-200 bg-white"><input type="date" ${rO?'disabled':''} value="${esc(rec.date)}" onchange="app.updRDate('${esc(rt.id)}', '${esc(rec.id)}', this.value)" class="w-full h-full min-h-[28px] px-1 text-[10px] font-bold outline-none bg-transparent" /></td>
                                                     ${rt.trackedMetrics.map(m => {
-                                                        const v = rec.values[m.id] || {}; const vv = typeof v === 'object' ? v : {};
-                                                        if(m.isBilateral && (m.type==='ROM'||m.type==='MMT')) return `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[28px]"><div class="flex-1 border-r border-slate-200"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${rt.id}','${rec.id}','${m.id}','r',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.r)}</div></div><div class="flex-1"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${rt.id}','${rec.id}','${m.id}','l',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.l)}</div></div></div></td>`;
-                                                        if(m.type==='ROM with VAS') return `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[28px]"><div class="flex-1 border-r border-slate-200"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${rt.id}','${rec.id}','${m.id}','vas',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.vas)}</div></div><div class="flex-1"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${rt.id}','${rec.id}','${m.id}','rom',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.rom)}</div></div></div></td>`;
-                                                        if(m.type==='Custom 2-Column') return `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[28px]"><div class="flex-1 border-r border-slate-200"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${rt.id}','${rec.id}','${m.id}','c1',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.c1)}</div></div><div class="flex-1"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${rt.id}','${rec.id}','${m.id}','c2',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.c2)}</div></div></div></td>`;
-                                                        return `<td class="p-0 border border-slate-200"><div contenteditable="${!rO}" onblur="app.updRCell('${rt.id}','${rec.id}','${m.id}',this.innerText)" class="editable-cell text-center p-1 text-[11px] min-h-[28px]">${esc(v)}</div></td>`;
+                                                        const v = rec.values[m.id] || {};
+                                                        const vv = typeof v === 'object' ? v : {};
+                                                        if (m.isBilateral && (m.type==='ROM'||m.type==='MMT')) return `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[28px]"><div class="flex-1 border-r border-slate-200"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}','r',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.r)}</div></div><div class="flex-1"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}','l',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.l)}</div></div></div></td>`;
+                                                        if (m.type==='ROM with VAS') return `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[28px]"><div class="flex-1 border-r border-slate-200"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}','vas',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.vas)}</div></div><div class="flex-1"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}','rom',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.rom)}</div></div></div></td>`;
+                                                        if (m.type==='Custom 2-Column') return `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[28px]"><div class="flex-1 border-r border-slate-200"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}','c1',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.c1)}</div></div><div class="flex-1"><div contenteditable="${!rO}" onblur="app.updRMultiCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}','c2',this.innerText)" class="editable-cell text-center p-1 text-[11px]">${esc(vv.c2)}</div></div></div></td>`;
+                                                        return `<td class="p-0 border border-slate-200"><div contenteditable="${!rO}" onblur="app.updRCell('${esc(rt.id)}','${esc(rec.id)}','${esc(m.id)}',this.innerText)" class="editable-cell text-center p-1 text-[11px] min-h-[28px]">${esc(v)}</div></td>`;
                                                     }).join('')}
-                                                    ${!rO ? `<td class="p-0 text-center border border-slate-200"><button onclick="app.removeRRow('${rt.id}', '${rec.id}')" class="text-red-400 p-1"><i class="ph-bold ph-trash text-[10px]"></i></button></td>` : ''}
+                                                    ${!rO ? `<td class="p-0 text-center border border-slate-200"><button onclick="app.removeRRow('${esc(rt.id)}', '${esc(rec.id)}')" class="text-red-400 p-1"><i class="ph-bold ph-trash text-[10px]"></i></button></td>` : ''}
                                                 </tr>
                                             `).join('')}
-                                            ${!rO ? `<tr><td colspan="${rt.trackedMetrics.length+2}" class="p-0"><button onclick="app.addRRow('${rt.id}')" class="w-full py-1.5 text-[10px] text-azure font-bold bg-slate-50">+ Add Session Record</button></td></tr>` : ''}
+                                            ${!rO ? `<tr><td colspan="${rt.trackedMetrics.length+2}" class="p-0"><button onclick="app.addRRow('${esc(rt.id)}')" class="w-full py-1.5 text-[10px] text-azure font-bold bg-slate-50">+ Add Session Record</button></td></tr>` : ''}
                                         </tbody>
                                     </table>
                                 </div>
@@ -667,19 +923,20 @@
                         <div class="flex justify-between items-center mb-4"><h3 class="text-base md:text-lg font-bold text-slate-800 flex items-center gap-2">2. Configure Prescribed<span class="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded-full">${fd.prescribedExercises.length}</span></h3></div>
                         <div class="flex-1 overflow-y-auto space-y-3 pr-1 h-scroll" style="max-height: 450px;">
                             ${fd.prescribedExercises.length===0 ? `<div class="h-full flex flex-col items-center justify-center text-slate-400 py-10 text-sm font-medium"><i class="ph-fill ph-barbell text-4xl mb-2 text-slate-200"></i><p>No exercises selected.</p></div>` : fd.prescribedExercises.map(id => {
-                                const ex = state.exercises.find(e => e.id === id); if(!ex) return '';
+                                const ex = state.exercises.find(e => e.id === id);
+                                if (!ex) return '';
                                 const ep = fd.exerciseParams[id] || {};
                                 return `<div class="border border-slate-200 rounded-lg p-3 bg-slate-50">
                                     <div class="flex justify-between items-center mb-2">
-                                        <a href="/exercise/${slugify(ex.name)}" target="_blank" class="font-bold text-sm text-azure hover:text-navy hover:underline flex items-center gap-1">${ex.name} <i class="ph-bold ph-arrow-square-out text-[10px]"></i></a>
-                                        ${!rO ? `<button onclick="app.toggleEx('${id}')" class="text-xs text-red-500 hover:text-red-700 font-bold">Remove</button>` : ''}
+                                        <a href="/${esc(getExerciseSlug(ex))}" target="_blank" class="font-bold text-sm text-azure hover:text-navy hover:underline flex items-center gap-1">${esc(ex.name)} <i class="ph-bold ph-arrow-square-out text-[10px]"></i></a>
+                                        ${!rO ? `<button onclick="app.toggleEx('${esc(id)}')" class="text-xs text-red-500 hover:text-red-700 font-bold">Remove</button>` : ''}
                                     </div>
                                     <div class="grid grid-cols-3 gap-2 mb-2">
-                                        <div><label class="block text-[9px] font-bold text-navy uppercase mb-0.5">Reps</label><input type="text" ${rO?'disabled':''} value="${esc(ep.reps)}" oninput="app.updExParam('${id}', 'reps', this.value)" placeholder="10" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent':'bg-white border-slate-300 focus:border-azure'}" /></div>
-                                        <div><label class="block text-[9px] font-bold text-navy uppercase mb-0.5">Sets</label><input type="text" ${rO?'disabled':''} value="${esc(ep.sets)}" oninput="app.updExParam('${id}', 'sets', this.value)" placeholder="3" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent':'bg-white border-slate-300 focus:border-azure'}" /></div>
-                                        <div><label class="block text-[9px] font-bold text-navy uppercase mb-0.5">Freq</label><input type="text" ${rO?'disabled':''} value="${esc(ep.freq)}" oninput="app.updExParam('${id}', 'freq', this.value)" placeholder="2x/Day" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent':'bg-white border-slate-300 focus:border-azure'}" /></div>
+                                        <div><label class="block text-[9px] font-bold text-navy uppercase mb-0.5">Reps</label><input type="text" ${rO?'disabled':''} value="${esc(ep.reps)}" oninput="app.updExParam('${esc(id)}', 'reps', this.value)" placeholder="10" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent':'bg-white border-slate-300 focus:border-azure'}" /></div>
+                                        <div><label class="block text-[9px] font-bold text-navy uppercase mb-0.5">Sets</label><input type="text" ${rO?'disabled':''} value="${esc(ep.sets)}" oninput="app.updExParam('${esc(id)}', 'sets', this.value)" placeholder="3" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent':'bg-white border-slate-300 focus:border-azure'}" /></div>
+                                        <div><label class="block text-[9px] font-bold text-navy uppercase mb-0.5">Freq</label><input type="text" ${rO?'disabled':''} value="${esc(ep.freq)}" oninput="app.updExParam('${esc(id)}', 'freq', this.value)" placeholder="2x/Day" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent':'bg-white border-slate-300 focus:border-azure'}" /></div>
                                     </div>
-                                    <input type="text" ${rO?'disabled':''} value="${esc(ep.note)}" oninput="app.updExParam('${id}', 'note', this.value)" placeholder="${rO?'':'Custom Instructions (e.g. Hold 5s)'}" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent text-slate-600 font-medium italic':'bg-white border-slate-300 focus:border-azure'}" />
+                                    <input type="text" ${rO?'disabled':''} value="${esc(ep.note)}" oninput="app.updExParam('${esc(id)}', 'note', this.value)" placeholder="${rO?'':'Custom Instructions (e.g. Hold 5s)'}" class="w-full text-xs p-1.5 border rounded outline-none ${rO?'bg-transparent border-transparent text-slate-600 font-medium italic':'bg-white border-slate-300 focus:border-azure'}" />
                                 </div>`;
                             }).join('')}
                         </div>
@@ -688,14 +945,14 @@
 
             getExListHtml: () => {
                 const q = state.exSearchQuery.toLowerCase();
-                return state.exercises.filter(e => (e.name||"").toLowerCase().includes(q) || (e.tags&&e.tags.some(t=>t.includes(q)))).map(ex => {
+                return state.exercises.filter(e => (e.name||"").toLowerCase().includes(q) || (Array.isArray(e.tags) && e.tags.some(t => t.toLowerCase().includes(q)))).map(ex => {
                     const sel = state.formData.prescribedExercises.includes(ex.id);
                     return `
                     <label class="flex items-center p-2 rounded cursor-pointer transition-colors border ${sel?'bg-blue-50 border-blue-300':'bg-white border-transparent hover:bg-slate-100'}">
-                        <input type="checkbox" ${state.authRole==='patient'?'disabled':''} class="w-4 h-4 rounded text-azure accent-azure" ${sel?'checked':''} onchange="app.toggleEx('${ex.id}')" />
+                        <input type="checkbox" ${state.authRole==='patient'?'disabled':''} class="w-4 h-4 rounded text-azure accent-azure" ${sel?'checked':''} onchange="app.toggleEx('${esc(ex.id)}')" />
                         <div class="ml-3 flex-1 min-w-0 text-left">
-                            <p class="text-sm font-bold text-slate-800 truncate leading-tight">${ex.name}</p>
-                            <p class="text-[10px] text-slate-500 truncate mt-0.5">${ex.tags?ex.tags.join(', '):''}</p>
+                            <p class="text-sm font-bold text-slate-800 truncate leading-tight">${esc(ex.name)}</p>
+                            <p class="text-[10px] text-slate-500 truncate mt-0.5">${Array.isArray(ex.tags) ? esc(ex.tags.join(', ')) : ''}</p>
                         </div>
                     </label>`;
                 }).join('');
@@ -729,21 +986,21 @@
 
             getPrintHtml: (fd) => {
                 const date = fd.date ? new Date(fd.date).toLocaleDateString('en-GB') : '';
-                const pEx = (fd.prescribedExercises||[]).map(id => state.exercises.find(e=>e.id===id)).filter(Boolean);
+                const pEx = (fd.prescribedExercises||[]).map(id => state.exercises.find(e => e.id === id)).filter(Boolean);
                 
                 return `
                 <div class="hidden print:block bg-white text-[#1e40af] text-[16px] font-sans h-full w-full relative">
                     <div class="flex justify-between items-start pb-2 text-left">
                         <div>
-                            <h1 class="text-[38px] font-bold italic tracking-wide text-[#1e40af]" style="text-shadow: 0px 0px 1px #1e40af; line-height: 1;">${fd.doctorName || 'Dr. Arpan Das (PT)'}</h1>
-                            <p class="text-[16px] mt-2 font-bold text-[#1e40af]">${fd.doctorQual || 'BPT (KPC Medical College and Hospital)'}</p>
-                            <p class="text-[16px] font-bold text-[#1e40af]">${fd.doctorDesignation || 'Consultant Physiotherapist'}</p>
-                            ${(fd.doctorReg || !fd.doctorName) ? `<p class="text-[12px] font-bold text-slate-600 mt-1">${fd.doctorReg || 'Reg. No 202105633 (WBUHS)'}</p>` : ''}
+                            <h1 class="text-[38px] font-bold italic tracking-wide text-[#1e40af]" style="text-shadow: 0px 0px 1px #1e40af; line-height: 1;">${esc(fd.doctorName || 'Dr. Arpan Das (PT)')}</h1>
+                            <p class="text-[16px] mt-2 font-bold text-[#1e40af]">${esc(fd.doctorQual || 'BPT (KPC Medical College and Hospital)')}</p>
+                            <p class="text-[16px] font-bold text-[#1e40af]">${esc(fd.doctorDesignation || 'Consultant Physiotherapist')}</p>
+                            ${(fd.doctorReg || !fd.doctorName) ? `<p class="text-[12px] font-bold text-slate-600 mt-1">${esc(fd.doctorReg || 'Reg. No 202105633 (WBUHS)')}</p>` : ''}
                         </div>
-                        ${fd.id ? `<div class="flex flex-col items-center justify-center pt-2 px-6"><img src="https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${encodeURIComponent('https://therapeutichub.in/prescription#/'+fd.id)}" alt="QR" class="w-[70px] h-[70px]" /><span class="text-[9px] font-bold mt-1 text-[#1e40af] text-center leading-tight">Scan for<br/>digital records</span></div>` : ''}
+                        ${fd.id ? `<div class="flex flex-col items-center justify-center pt-2 px-6"><img src="https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${encodeURIComponent(window.location.origin + '/prescription.html#/' + fd.id)}" alt="QR" class="w-[70px] h-[70px]" /><span class="text-[9px] font-bold mt-1 text-[#1e40af] text-center leading-tight">Scan for<br/>digital records</span></div>` : ''}
                         <div class="text-right flex flex-col items-end text-[#1e40af] pt-1">
-                            <div class="flex items-center gap-1.5 font-black text-2xl mb-6"><i class="ph-fill ph-phone-call text-[28px]"></i> +91 ${fd.doctorPhone || '9641568109'}</div>
-                            <div class="text-[16px] flex items-center gap-2 font-semibold"><span>Date:</span> <span class="border-b border-[#1e40af] w-28 text-center text-slate-800 font-bold pb-0.5">${date}</span></div>
+                            <div class="flex items-center gap-1.5 font-black text-2xl mb-6"><i class="ph-fill ph-phone-call text-[28px]"></i> +91 ${esc(fd.doctorPhone || '9641568109')}</div>
+                            <div class="text-[16px] flex items-center gap-2 font-semibold"><span>Date:</span> <span class="border-b border-[#1e40af] w-28 text-center text-slate-800 font-bold pb-0.5">${esc(date)}</span></div>
                         </div>
                     </div>
                     <div class="border-b border-[#1e40af] mb-1.5"></div>
@@ -769,19 +1026,20 @@
                             ${(fd.treatmentNote || fd.customTables.some(t=>t.section==='treatment')) ? `<tr class="main-print-row-allow-break"><td class="px-2 pb-6"><div class="text-[#1e40af]"><span class="font-bold text-[20px] block mb-2">Treatment Plan / Advice :-</span>${fd.treatmentNote ? `<p class="mt-1 ml-4 text-slate-900 text-[18px] whitespace-pre-wrap leading-relaxed">${esc(fd.treatmentNote)}</p>` : ''}${fd.customTables.filter(t=>t.section==='treatment').length>0 ? `<div class="flex flex-wrap items-start gap-4 mt-4 pl-4 pr-2">${fd.customTables.filter(t=>t.section==='treatment').map(t=>app.getCTableHtml(t, true)).join('')}</div>` : ''}</div></td></tr>` : ''}
                             ${fd.customTables.filter(t=>t.section==='reassessment').length>0 ? `<tr class="main-print-row"><td class="px-2 pb-6 text-[#1e40af]"><span class="font-bold text-[20px] block mb-2">Reassessment Data :-</span><div class="flex flex-wrap items-start gap-4 pl-4 pr-2">${fd.customTables.filter(t=>t.section==='reassessment').map(t=>app.getCTableHtml(t, true)).join('')}</div></td></tr>` : ''}
                             ${fd.reassessmentTables.map(rt => {
-                                if(!rt.trackedMetrics || rt.trackedMetrics.length===0) return '';
-                                return `<tr class="main-print-row"><td class="px-2 pb-6 text-[#1e40af]"><span class="font-bold text-[20px] block mb-3">${esc(rt.title)}</span><div class="pl-4 pr-2 w-full"><table class="w-full table-auto border-collapse text-[12px] text-slate-900 border border-[#1e40af] print-break-inside-avoid"><thead><tr><th class="p-1.5 text-left border border-[#1e40af] w-24 text-[#1e40af] font-bold">Date</th>${rt.trackedMetrics.map(m=>`<th class="p-0 border border-[#1e40af] text-[#1e40af] font-bold text-center align-top"><div class="flex flex-col h-full justify-between"><span class="leading-tight px-1 mb-1 pt-1 text-[12px]">${m.title}</span>${(m.isBilateral&&(m.type==='ROM'||m.type==='MMT')) ? `<div class="flex w-full border-t border-[#1e40af] text-[11px] text-[#1e40af] mt-auto"><div class="flex-1 py-0.5 border-r border-[#1e40af] font-bold">R</div><div class="flex-1 py-0.5 font-bold">L</div></div>` : ''}${m.type==='ROM with VAS' ? `<div class="flex w-full border-t border-[#1e40af] text-[11px] text-[#1e40af] mt-auto"><div class="flex-1 py-0.5 border-r border-[#1e40af] font-bold">VAS</div><div class="flex-1 py-0.5 font-bold">${m.romMode==='Passive'?'PROM':(m.romMode==='Active'?'AROM':'ROM')}</div></div>` : ''}${m.type==='Custom 2-Column' ? `<div class="flex w-full border-t border-[#1e40af] text-[11px] text-[#1e40af] mt-auto"><div class="flex-1 py-0.5 border-r border-[#1e40af] font-bold">${m.col1}</div><div class="flex-1 py-0.5 font-bold">${m.col2}</div></div>` : ''}</div></th>`).join('')}</tr></thead><tbody>
-                                ${rt.records.map(rec => `<tr class="print-break-inside-avoid"><td class="p-1.5 border border-[#1e40af] whitespace-nowrap align-top font-bold text-[12px]">${rec.date ? new Date(rec.date).toLocaleDateString('en-GB') : ''}</td>${rt.trackedMetrics.map(m=>{
-                                    const cv = rec.values[m.id] || {}; const cvv = typeof cv==='object'?cv:{};
-                                    if(m.isBilateral&&(m.type==='ROM'||m.type==='MMT')) return `<td class="p-0 border border-[#1e40af] align-top"><div class="flex h-full"><div class="flex-1 border-r border-[#1e40af] flex items-center justify-center p-1 whitespace-pre-wrap">${cvv.r||'-'}</div><div class="flex-1 flex items-center justify-center p-1 whitespace-pre-wrap">${cvv.l||'-'}</div></div></td>`;
-                                    if(m.type==='ROM with VAS') return `<td class="p-0 border border-[#1e40af] align-top"><div class="flex h-full"><div class="flex-1 border-r border-[#1e40af] flex items-center justify-center p-1 whitespace-pre-wrap">${cvv.vas||'-'}</div><div class="flex-1 flex items-center justify-center p-1 whitespace-pre-wrap">${cvv.rom||'-'}</div></div></td>`;
-                                    if(m.type==='Custom 2-Column') return `<td class="p-0 border border-[#1e40af] align-top"><div class="flex h-full"><div class="flex-1 border-r border-[#1e40af] flex items-center justify-center p-1 whitespace-pre-wrap">${cvv.c1||'-'}</div><div class="flex-1 flex items-center justify-center p-1 whitespace-pre-wrap">${cvv.c2||'-'}</div></div></td>`;
-                                    return `<td class="p-1.5 border border-[#1e40af] text-center align-middle whitespace-pre-wrap">${cv||'-'}</td>`;
+                                if (!rt.trackedMetrics || rt.trackedMetrics.length === 0) return '';
+                                return `<tr class="main-print-row"><td class="px-2 pb-6 text-[#1e40af]"><span class="font-bold text-[20px] block mb-3">${esc(rt.title)}</span><div class="pl-4 pr-2 w-full"><table class="w-full table-auto border-collapse text-[12px] text-slate-900 border border-[#1e40af] print-break-inside-avoid"><thead><tr><th class="p-1.5 text-left border border-[#1e40af] w-24 text-[#1e40af] font-bold">Date</th>${rt.trackedMetrics.map(m=>`<th class="p-0 border border-[#1e40af] text-[#1e40af] font-bold text-center align-top"><div class="flex flex-col h-full justify-between"><span class="leading-tight px-1 mb-1 pt-1 text-[12px]">${esc(m.title)}</span>${(m.isBilateral&&(m.type==='ROM'||m.type==='MMT')) ? `<div class="flex w-full border-t border-[#1e40af] text-[11px] text-[#1e40af] mt-auto"><div class="flex-1 py-0.5 border-r border-[#1e40af] font-bold">R</div><div class="flex-1 py-0.5 font-bold">L</div></div>` : ''}${m.type==='ROM with VAS' ? `<div class="flex w-full border-t border-[#1e40af] text-[11px] text-[#1e40af] mt-auto"><div class="flex-1 py-0.5 border-r border-[#1e40af] font-bold">VAS</div><div class="flex-1 py-0.5 font-bold">${m.romMode==='Passive'?'PROM':(m.romMode==='Active'?'AROM':'ROM')}</div></div>` : ''}${m.type==='Custom 2-Column' ? `<div class="flex w-full border-t border-[#1e40af] text-[11px] text-[#1e40af] mt-auto"><div class="flex-1 py-0.5 border-r border-[#1e40af] font-bold">${esc(m.col1)}</div><div class="flex-1 py-0.5 font-bold">${esc(m.col2)}</div></div>` : ''}</div></th>`).join('')}</tr></thead><tbody>
+                                ${rt.records.map(rec => `<tr class="print-break-inside-avoid"><td class="p-1.5 border border-[#1e40af] whitespace-nowrap align-top font-bold text-[12px]">${rec.date ? esc(new Date(rec.date).toLocaleDateString('en-GB')) : ''}</td>${rt.trackedMetrics.map(m=>{
+                                    const cv = rec.values[m.id] || {};
+                                    const cvv = typeof cv === 'object' ? cv : {};
+                                    if (m.isBilateral && (m.type==='ROM'||m.type==='MMT')) return `<td class="p-0 border border-[#1e40af] align-top"><div class="flex h-full"><div class="flex-1 border-r border-[#1e40af] flex items-center justify-center p-1 whitespace-pre-wrap">${esc(cvv.r||'-')}</div><div class="flex-1 flex items-center justify-center p-1 whitespace-pre-wrap">${esc(cvv.l||'-')}</div></div></td>`;
+                                    if (m.type==='ROM with VAS') return `<td class="p-0 border border-[#1e40af] align-top"><div class="flex h-full"><div class="flex-1 border-r border-[#1e40af] flex items-center justify-center p-1 whitespace-pre-wrap">${esc(cvv.vas||'-')}</div><div class="flex-1 flex items-center justify-center p-1 whitespace-pre-wrap">${esc(cvv.rom||'-')}</div></div></td>`;
+                                    if (m.type==='Custom 2-Column') return `<td class="p-0 border border-[#1e40af] align-top"><div class="flex h-full"><div class="flex-1 border-r border-[#1e40af] flex items-center justify-center p-1 whitespace-pre-wrap">${esc(cvv.c1||'-')}</div><div class="flex-1 flex items-center justify-center p-1 whitespace-pre-wrap">${esc(cvv.c2||'-')}</div></div></td>`;
+                                    return `<td class="p-1.5 border border-[#1e40af] text-center align-middle whitespace-pre-wrap">${esc(cv||'-')}</td>`;
                                 }).join('')}</tr>`).join('')}</tbody></table></div></td></tr>`;
                             }).join('')}
                             ${pEx.length > 0 ? `<tr class="print-break-after-always"><td></td></tr><tr class="main-print-row-allow-break"><td class="pt-8 px-0 pb-4"><div class="text-[#1e40af] mb-6 border-b-2 border-[#1e40af] inline-block pr-6"><span class="font-bold text-[24px]">Prescribed Exercises</span></div><div class="flex-1 w-full"><div class="grid grid-cols-4 gap-x-4 gap-y-10 w-full">${pEx.map(ex => {
                                 const p = fd.exerciseParams?.[ex.id] || {};
-                                return `<div class="flex flex-col items-start break-inside-avoid text-left w-full"><div class="h-32 w-full flex items-center justify-center mb-2"><img src="${ex.imageUrl}" class="max-w-full max-h-full object-contain mix-blend-multiply" /></div><div class="w-full text-left"><h4 class="font-bold text-slate-800 text-[12px] mb-1 text-left leading-tight">${ex.name}</h4><div class="flex justify-start items-center space-x-2 text-[10px] font-bold text-[#1e3a8a] mb-1 flex-wrap">${p.reps?`<span>Reps: <span class="text-black">${p.reps}</span></span>`:''}${p.sets?`<span>Sets: <span class="text-black">${p.sets}</span></span>`:''}${p.freq?`<span>Freq: <span class="text-black">${p.freq}</span></span>`:''}</div>${p.note?`<p class="text-[10px] text-slate-600 leading-tight font-medium text-left mt-0.5">${p.note}</p>`:''}</div></div>`;
+                                return `<div class="flex flex-col items-start break-inside-avoid text-left w-full"><div class="h-32 w-full flex items-center justify-center mb-2"><img src="${esc(ex.imageUrl)}" class="max-w-full max-h-full object-contain mix-blend-multiply" /></div><div class="w-full text-left"><h4 class="font-bold text-slate-800 text-[12px] mb-1 text-left leading-tight">${esc(ex.name)}</h4><div class="flex justify-start items-center space-x-2 text-[10px] font-bold text-[#1e3a8a] mb-1 flex-wrap">${p.reps?`<span>Reps: <span class="text-black">${esc(p.reps)}</span></span>`:''}${p.sets?`<span>Sets: <span class="text-black">${esc(p.sets)}</span></span>`:''}${p.freq?`<span>Freq: <span class="text-black">${esc(p.freq)}</span></span>`:''}</div>${p.note?`<p class="text-[10px] text-slate-600 leading-tight font-medium text-left mt-0.5">${esc(p.note)}</p>`:''}</div></div>`;
                             }).join('')}</div></div></td></tr>` : ''}
                         </tbody>
                     </table>
