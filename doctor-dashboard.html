@@ -71,7 +71,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, collection, doc, setDoc, getDoc, getDocs, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getDatabase, ref, get } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
         // ==========================================
@@ -99,6 +99,7 @@
         const rtdbSite = getDatabase(appSite); 
         const googleProvider = new GoogleAuthProvider();
         const appId = 'physiocare-tracker';
+        const PAGE_SIZE = 10;
 
         // ==========================================
         // GLOBALS & STATE
@@ -106,6 +107,32 @@
         const generateId = () => crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15);
         const slugify = (text) => text ? text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : '';
         const esc = str => (str||'').toString().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+        const parsePatientDoc = (docSnap) => {
+            const p = docSnap.data();
+            if (p.customTables) {
+                p.customTables = p.customTables.map(t => {
+                    let parsedRows = [['', '']];
+                    try { parsedRows = typeof t.rows === 'string' ? JSON.parse(t.rows) : t.rows; } catch(e) {}
+                    return { ...t, rows: parsedRows };
+                });
+            }
+            return { id: docSnap.id, ...p };
+        };
+
+        const getPatientSortTime = (p) => {
+            if (typeof p.createdAt === 'number') return p.createdAt;
+            if (p.createdAt) {
+                const t = Date.parse(p.createdAt);
+                if (!isNaN(t)) return t;
+            }
+            if (typeof p.updatedAt === 'number') return p.updatedAt;
+            if (p.date) {
+                const d = Date.parse(p.date);
+                if (!isNaN(d)) return d;
+            }
+            return 0;
+        };
 
         const JOINTS_DATA = {
           'Cervical': [ { name: 'Flexion', type: 'single', normal: '45°' }, { name: 'Extension', type: 'single', normal: '45°' }, { name: 'Lat. Flexion', type: 'bilateral', normal: '45°' }, { name: 'Rotation', type: 'bilateral', normal: '60°' } ],
@@ -120,8 +147,8 @@
         };
 
         window.state = {
-            allPatients: [], isPatientsLoaded: false, draftPatient: null,
-            viewMode: 'loading', authRole: null, activePatientId: null,
+            allPatients: [], isPatientsLoaded: false, isLoadingPatients: false, currentPage: 1,
+            draftPatient: null, viewMode: 'loading', authRole: null, activePatientId: null,
             searchQuery: '', isSaving: false, user: null,
             isConnecting: true, isCheckingSession: true, loginError: '',
             currentDoctor: null, patientLoginId: '', patientLoginPhone: '',
@@ -137,45 +164,100 @@
         window.app = {
             init: async () => {
                 try { await setPersistence(auth, browserLocalPersistence); } catch(e){}
+                let handledUid = null;
                 onAuthStateChanged(auth, async (u) => {
-                    if (u) { state.user = u; state.isConnecting = false; } 
-                    else { try { await signInAnonymously(auth); } catch(e) { state.isConnecting = false; } }
-                    app.checkSession();
+                    if (u) {
+                        state.user = u;
+                        state.isConnecting = false;
+                        if (handledUid !== u.uid) {
+                            handledUid = u.uid;
+                            app.checkSession();
+                        }
+                    } else {
+                        try { await signInAnonymously(auth); }
+                        catch(e) {
+                            state.isConnecting = false;
+                            state.isCheckingSession = false;
+                            state.viewMode = 'patient_login_form';
+                            app.render();
+                        }
+                    }
                 });
                 
                 window.addEventListener('hashchange', app.handleHashChange);
             },
-            
-            checkSession: async () => {
-                if (!state.user) { if(!state.isConnecting) state.isCheckingSession = false; app.render(); return; }
-                
-                // Fetch public data (Exercises)
+
+            loadExercisesOnce: async () => {
+                if (state.exercises.length > 0) return;
                 try {
                     const snap = await get(ref(rtdbSite, 'site/exercises'));
                     if (snap.exists()) {
                         const data = snap.val();
                         state.exercises = (Array.isArray(data) ? data.filter(Boolean) : Object.keys(data).map(k=>({...data[k], id:data[k].id||k}))).reverse();
+                        if (state.viewMode === 'patient' && state.activeTab === 'ex') app.render();
                     }
                 } catch(e){}
+            },
 
-                // Start Firestore sync
-                onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'patients'), (snap) => {
-                    const data = [];
-                    snap.forEach(doc => {
-                        const p = doc.data();
-                        if (p.customTables) {
-                            p.customTables = p.customTables.map(t => {
-                                let parsedRows = [['', '']];
-                                try { parsedRows = typeof t.rows === 'string' ? JSON.parse(t.rows) : t.rows; } catch(e) {}
-                                return { ...t, rows: parsedRows };
-                            });
-                        }
-                        data.push({ id: doc.id, ...p });
-                    });
-                    state.allPatients = data;
+            fetchDoctorPatients: async () => {
+                if (!state.user || state.isLoadingPatients) return;
+                state.isLoadingPatients = true;
+                try {
+                    const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'patients');
+                    const queries = [getDocs(query(colRef, where('doctorId', '==', state.user.uid)))];
+                    if (state.user.email) {
+                        queries.push(getDocs(query(colRef, where('doctorEmail', '==', state.user.email))));
+                    }
+                    const snaps = await Promise.all(queries);
+                    const map = new Map();
+                    snaps.forEach(s => s.forEach(d => {
+                        if (!map.has(d.id)) map.set(d.id, parsePatientDoc(d));
+                    }));
+                    state.allPatients = Array.from(map.values()).sort((a, b) => getPatientSortTime(b) - getPatientSortTime(a));
                     state.isPatientsLoaded = true;
-                    app.verifyAuthRoute();
-                }, (e) => { state.isPatientsLoaded = true; app.verifyAuthRoute(); });
+                } catch (e) {
+                    state.isPatientsLoaded = true;
+                } finally {
+                    state.isLoadingPatients = false;
+                    if (state.viewMode === 'home') app.render();
+                }
+            },
+
+            fetchPatientByUpid: async (upid) => {
+                const existing = state.allPatients.find(p => p.ipId === upid);
+                if (existing) return existing;
+                try {
+                    const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'patients');
+                    const snap = await getDocs(query(colRef, where('ipId', '==', upid), limit(1)));
+                    if (!snap.empty) {
+                        const pat = parsePatientDoc(snap.docs[0]);
+                        state.allPatients.unshift(pat);
+                        return pat;
+                    }
+                } catch (e) {}
+                return null;
+            },
+
+            fetchPatientById: async (docId) => {
+                const existing = state.allPatients.find(p => p.id === docId);
+                if (existing) return existing;
+                try {
+                    const snap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'patients', docId));
+                    if (snap.exists()) {
+                        const pat = parsePatientDoc(snap);
+                        state.allPatients.unshift(pat);
+                        return pat;
+                    }
+                } catch (e) {}
+                return null;
+            },
+            
+            checkSession: async () => {
+                if (!state.user) { state.isCheckingSession = false; app.render(); return; }
+                
+                // Fetch exercises in background without blocking initial page render
+                app.loadExercisesOnce();
+                await app.verifyAuthRoute();
             },
 
             verifyAuthRoute: async () => {
@@ -186,9 +268,23 @@
                         const dArr = Array.isArray(docs) ? docs.filter(Boolean) : Object.values(docs).filter(Boolean);
                         const mail = (state.user.email || "").toLowerCase().trim();
                         const match = dArr.find(d => d && d.gmail && d.gmail.toLowerCase().trim() === mail);
-                        if(match) { state.authRole = 'doctor'; state.currentDoctor = match; if(window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) state.viewMode = 'home'; }
-                        else { await signOut(auth); state.loginError = `Access Denied: Email (${mail}) not registered.`; state.viewMode = 'patient_login_form'; }
-                    } catch(e){}
+                        if(match) {
+                            state.authRole = 'doctor';
+                            state.currentDoctor = match;
+                            if(window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) state.viewMode = 'home';
+                            state.isCheckingSession = false;
+                            app.handleHashChange();
+                            // Load only this doctor's patients in the background
+                            app.fetchDoctorPatients();
+                            return;
+                        } else {
+                            await signOut(auth);
+                            state.loginError = `Access Denied: Email (${mail}) not registered.`;
+                            state.viewMode = 'patient_login_form';
+                        }
+                    } catch(e){
+                        state.viewMode = 'patient_login_form';
+                    }
                     state.isCheckingSession = false; app.handleHashChange(); return;
                 }
                 
@@ -199,7 +295,7 @@
                         if (data.role === 'patient' && data.patientId) {
                             state.authRole = 'patient'; state.activePatientId = data.patientId;
                             if(!window.location.hash.startsWith('#/reports/')) {
-                                const pat = state.allPatients.find(p=>p.id===data.patientId);
+                                const pat = await app.fetchPatientById(data.patientId);
                                 if(pat) window.location.hash = `#/reports/${pat.ipId}`;
                                 state.viewMode = 'patient';
                             }
@@ -212,7 +308,7 @@
                 state.isCheckingSession = false; app.handleHashChange();
             },
 
-            handleHashChange: () => {
+            handleHashChange: async () => {
                 const hash = window.location.hash;
                 if (hash.startsWith('#/reports/')) {
                     const upid = hash.replace('#/reports/', '');
@@ -221,13 +317,16 @@
                         app.render(); 
                         return; 
                     }
-                    if (state.allPatients.length > 0) {
-                        const match = state.allPatients.find(p => p.ipId === upid);
-                        if (match) {
-                            if (state.authRole === 'patient' && state.activePatientId !== match.id) { state.viewMode = 'patient_login_form'; } 
-                            else if (state.authRole === 'doctor' || state.authRole === 'patient') { state.activePatientId = match.id; state.viewMode = 'patient'; app.initPatientData(); } 
-                            else { state.patientLoginId = upid; state.viewMode = 'patient_login_form'; }
-                        } else { window.location.hash = ''; }
+                    let match = state.allPatients.find(p => p.ipId === upid);
+                    if (!match) {
+                        match = await app.fetchPatientByUpid(upid);
+                    }
+                    if (match) {
+                        if (state.authRole === 'patient' && state.activePatientId !== match.id) { state.viewMode = 'patient_login_form'; } 
+                        else if (state.authRole === 'doctor' || state.authRole === 'patient') { state.activePatientId = match.id; state.viewMode = 'patient'; app.initPatientData(); } 
+                        else { state.patientLoginId = upid; state.viewMode = 'patient_login_form'; }
+                    } else {
+                        window.location.hash = '';
                     }
                 } else if (hash === '' || hash === '#/') {
                     if (state.authRole === 'doctor') { state.viewMode = 'home'; state.activePatientId = null; state.draftPatient = null; }
@@ -265,6 +364,7 @@
                     else { 
                         state.currentDoctor = match; 
                         state.authRole = 'doctor'; 
+                        app.fetchDoctorPatients();
                         if(window.location.hash === '' || !window.location.hash.startsWith('#/reports/')) {
                             state.viewMode = 'home';
                         } else {
@@ -280,14 +380,32 @@
                 e.preventDefault(); state.loginError = "";
                 const id = state.patientLoginId.toLowerCase().trim();
                 const ph = state.patientLoginPhone.trim();
-                const match = state.allPatients.find(p => {
+                
+                // Query directly instead of downloading every patient in the database
+                let match = state.allPatients.find(p => {
                     const n = (p.name || '').toLowerCase().trim();
                     const ip = (p.ipId || '').toLowerCase().trim();
                     return (ip === id || n === id) && (p.contact || '').trim() === ph;
                 });
+
+                if (!match) {
+                    try {
+                        const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'patients');
+                        const qSnap = await getDocs(query(colRef, where('contact', '==', ph)));
+                        qSnap.forEach(d => {
+                            const pat = parsePatientDoc(d);
+                            const n = (pat.name || '').toLowerCase().trim();
+                            const ip = (pat.ipId || '').toLowerCase().trim();
+                            if (ip === id || n === id) match = pat;
+                        });
+                    } catch (err) {}
+                }
+
                 if(match) {
                     if(!match.isPublished) { state.loginError = "Record is under review."; app.render(); return; }
+                    if (!state.allPatients.some(p => p.id === match.id)) state.allPatients.unshift(match);
                     state.authRole = 'patient'; state.activePatientId = match.id; state.viewMode = 'patient';
+                    app.initPatientData();
                     window.location.hash = `#/reports/${match.ipId}`;
                     if(state.user) { try { await setDoc(doc(db, 'artifacts', appId, 'users', state.user.uid, 'preferences', 'loginState'), { role: 'patient', patientId: match.id }); } catch(err){} }
                     app.render();
@@ -301,6 +419,12 @@
                 window.location.reload();
             },
 
+            setPage: (p) => {
+                state.currentPage = Math.max(1, p);
+                app.render();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            },
+
             createPatient: () => {
                 let nid; do { nid = Math.floor(1000 + Math.random() * 9000).toString(); } while(state.allPatients.some(p => p.ipId === nid));
                 state.draftPatient = { 
@@ -308,6 +432,7 @@
                     doctorName: state.currentDoctor?.name || 'Dr. Arpan Das (PT)', doctorPhone: state.currentDoctor?.phone || '9641568109',
                     doctorQual: state.currentDoctor?.qualification || 'BPT (KPC Medical College)', doctorDesignation: state.currentDoctor?.designation || 'Consultant Physiotherapist',
                     doctorReg: state.currentDoctor?.regNumber || 'Reg. No 202105633', date: new Date().toISOString().split('T')[0], 
+                    createdAt: Date.now(),
                     name: '', age: '', gender: '', contact: '', chiefComplaints: '', history: '', assessmentNote: '', diagnosis: '', treatmentNote: '', customTables: [], reassessmentTables: [], reports: [], isPublished: false, prescribedExercises: [], exerciseParams: {}
                 };
                 state.activePatientId = state.draftPatient.id; 
@@ -321,16 +446,30 @@
                 if(state.authRole !== 'doctor') return;
                 state.isSaving = true; app.renderHeaderOnly();
                 try {
+                    const now = Date.now();
                     const toSave = { 
                         ...state.formData, doctorId: state.user.uid, doctorEmail: state.user.email,
                         doctorName: state.currentDoctor?.name || 'Dr. Arpan Das (PT)', doctorPhone: state.currentDoctor?.phone || '9641568109',
                         doctorQual: state.currentDoctor?.qualification || 'BPT (KPC Medical College)', doctorDesignation: state.currentDoctor?.designation || 'Consultant Physiotherapist',
-                        doctorReg: state.currentDoctor?.regNumber || 'Reg. No 202105633'
+                        doctorReg: state.currentDoctor?.regNumber || 'Reg. No 202105633',
+                        createdAt: state.formData.createdAt || now,
+                        updatedAt: now
                     };
-                    delete toSave.trackedMetrics; delete toSave.records;
-                    if(toSave.customTables) toSave.customTables = toSave.customTables.map(t => ({ ...t, rows: JSON.stringify(t.rows) }));
-                    Object.keys(toSave).forEach(k => { if(toSave[k] === undefined) delete toSave[k]; });
-                    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'patients', state.formData.id), toSave);
+                    state.formData.createdAt = toSave.createdAt;
+                    state.formData.updatedAt = now;
+
+                    const forDb = { ...toSave };
+                    delete forDb.trackedMetrics; delete forDb.records;
+                    if(forDb.customTables) forDb.customTables = forDb.customTables.map(t => ({ ...t, rows: JSON.stringify(t.rows) }));
+                    Object.keys(forDb).forEach(k => { if(forDb[k] === undefined) delete forDb[k]; });
+                    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'patients', state.formData.id), forDb);
+
+                    // Update local list immediately and keep newest at the top
+                    const existingIdx = state.allPatients.findIndex(p => p.id === toSave.id);
+                    if (existingIdx > -1) state.allPatients[existingIdx] = { ...toSave };
+                    else state.allPatients.unshift({ ...toSave });
+                    state.allPatients.sort((a, b) => getPatientSortTime(b) - getPatientSortTime(a));
+                    state.currentPage = 1;
                     state.draftPatient = null;
                 } catch(e){}
                 setTimeout(() => { state.isSaving = false; app.renderHeaderOnly(); }, 500);
@@ -437,9 +576,14 @@
                         </div>
                     </div>`;
                 } else if(state.viewMode === 'home') {
-                    const docsPts = state.allPatients.filter(p => p.doctorId === state.user?.uid || p.doctorEmail === state.user?.email);
+                    const docsPts = [...state.allPatients].sort((a, b) => getPatientSortTime(b) - getPatientSortTime(a));
                     const q = state.searchQuery.toLowerCase();
-                    const pts = docsPts.filter(p => (p.ipId||'').toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.contact||'').includes(q) || (p.diagnosis||'').toLowerCase().includes(q));
+                    const filteredPts = docsPts.filter(p => (p.ipId||'').toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.contact||'').includes(q) || (p.diagnosis||'').toLowerCase().includes(q));
+                    
+                    const totalPages = Math.max(1, Math.ceil(filteredPts.length / PAGE_SIZE));
+                    if (state.currentPage > totalPages) state.currentPage = totalPages;
+                    const startIdx = (state.currentPage - 1) * PAGE_SIZE;
+                    const pts = filteredPts.slice(startIdx, startIdx + PAGE_SIZE);
                     
                     root.innerHTML = `
                     <div class="min-h-screen bg-appbg text-slate-800 font-sans print:hidden">
@@ -455,23 +599,34 @@
                         <main class="max-w-6xl mx-auto px-2 sm:px-4 py-4 space-y-3 animate-in fade-in">
                             <div class="bg-surface p-2.5 rounded-xl shadow-soft border border-slate-200 flex items-center gap-2">
                                 <i class="ph-bold ph-magnifying-glass text-slate-400 ml-1"></i>
-                                <input type="text" value="${esc(state.searchQuery)}" oninput="state.searchQuery=this.value; app.render()" placeholder="Search patients..." class="w-full bg-transparent outline-none text-sm text-slate-700" />
+                                <input id="patient-search-input" type="text" value="${esc(state.searchQuery)}" oninput="state.searchQuery=this.value; state.currentPage=1; app.render(); const el=document.getElementById('patient-search-input'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" placeholder="Search patients..." class="w-full bg-transparent outline-none text-sm text-slate-700" />
                             </div>
                             <div class="bg-surface rounded-xl shadow-soft border border-slate-200 overflow-hidden"><div class="overflow-x-auto">
                                 <table class="w-full border-collapse">
                                     <thead><tr class="bg-slate-50 border-b border-slate-200 text-left text-[10px] text-slate-500 uppercase tracking-wider font-bold"><th class="py-3 px-3 w-14">ID</th><th class="py-3 px-3 w-40">Patient</th><th class="py-3 px-3">Diagnosis</th><th class="py-3 px-3 w-20 text-center">Status</th></tr></thead>
                                     <tbody>
-                                        ${pts.length===0 ? `<tr><td colspan="4" class="py-8 text-center text-xs text-slate-400 font-medium">No records found.</td></tr>` : pts.map(p => `
+                                        ${state.isLoadingPatients && !state.isPatientsLoaded ? `<tr><td colspan="4" class="py-8 text-center text-xs text-slate-400 font-medium">Loading records...</td></tr>` : (pts.length===0 ? `<tr><td colspan="4" class="py-8 text-center text-xs text-slate-400 font-medium">No records found.</td></tr>` : pts.map(p => `
                                             <tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onclick="window.location.hash='#/reports/${p.ipId}'">
                                                 <td class="py-3 px-3 text-xs font-bold text-azure align-top">#${esc(p.ipId)}</td>
                                                 <td class="py-3 px-3 align-top"><div class="font-bold text-sm text-slate-800 leading-tight">${esc(p.name)||'Unnamed'}</div><div class="text-[10px] text-slate-500 mt-0.5">${esc(p.contact)||'-'}</div></td>
                                                 <td class="py-3 px-3 text-xs text-slate-600 align-top">${p.diagnosis ? esc(p.diagnosis) : `<span class="text-slate-300 italic">None</span>`}</td>
                                                 <td class="py-3 px-3 text-center align-top">${p.isPublished ? `<span class="inline-block px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200">Published</span>` : `<span class="inline-block px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-500 border border-slate-200">Draft</span>`}</td>
                                             </tr>
-                                        `).join('')}
+                                        `).join(''))}
                                     </tbody>
                                 </table>
-                            </div></div>
+                            </div>
+                            ${filteredPts.length > PAGE_SIZE ? `
+                                <div class="px-3 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+                                    <span class="text-slate-500 font-medium">Showing <b class="text-navy">${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, filteredPts.length)}</b> of <b class="text-navy">${filteredPts.length}</b></span>
+                                    <div class="flex items-center gap-1.5">
+                                        <button onclick="app.setPage(${state.currentPage - 1})" ${state.currentPage <= 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded border border-slate-200 bg-white font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none">Prev</button>
+                                        <span class="px-2 font-bold text-navy">Page ${state.currentPage} / ${totalPages}</span>
+                                        <button onclick="app.setPage(${state.currentPage + 1})" ${state.currentPage >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded border border-slate-200 bg-white font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none">Next</button>
+                                    </div>
+                                </div>
+                            ` : ''}
+                            </div>
                         </main>
                     </div>`;
                 } else if(state.viewMode === 'patient') {
