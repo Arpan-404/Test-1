@@ -1,3 +1,4 @@
+```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -103,8 +104,8 @@
                 <div id="login-error" class="hidden p-3 bg-red-50 text-red-600 text-xs font-bold rounded-lg border border-red-100 text-center"></div>
                 
                 <div class="space-y-1.5">
-                    <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider pl-1">Patient UPID</label>
-                    <input type="text" id="login-id" required placeholder="e.g. 4092" class="w-full p-3 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-azure focus:ring-1 focus:ring-azure transition" />
+                    <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider pl-1">Patient UPID or Name</label>
+                    <input type="text" id="login-id" required placeholder="e.g. 4092 or John" class="w-full p-3 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-azure focus:ring-1 focus:ring-azure transition" />
                 </div>
                 
                 <div class="space-y-1.5">
@@ -157,14 +158,12 @@
 
         <div id="dash-unlocked-area" class="hidden space-y-6">
             <div class="bg-white rounded-2xl shadow-soft border border-slate-200 overflow-hidden">
-                <div class="p-6 space-y-6" id="medical-data-container">
-                    </div>
+                <div class="p-6 space-y-6" id="medical-data-container"></div>
             </div>
 
             <div id="reassessment-area" class="hidden bg-white rounded-2xl shadow-soft border border-slate-200 overflow-hidden p-6">
                 <h3 class="text-lg font-black text-navy mb-4 border-b border-slate-100 pb-2">Tracking & Reassessment</h3>
-                <div id="reassessment-container" class="space-y-6">
-                    </div>
+                <div id="reassessment-container" class="space-y-6"></div>
             </div>
         </div>
     </main>
@@ -198,13 +197,20 @@
         let siteData = { hero: {}, exercises: [] };
         let patientData = null;
         let isPhoneVerified = false;
+        let currentAuthedUser = null;
 
         // Helpers
+        const esc = str => (str || '').toString().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         const slugify = (text) => text ? text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : '';
+        const getExerciseSlug = (ex) => ex?.customUrl || ex?.slug || slugify(ex?.name || '');
+        const normalizePhone = (ph) => {
+            const digits = (ph || '').toString().replace(/[^0-9]/g, '');
+            return digits.length > 10 ? digits.slice(-10) : digits;
+        };
         const renderRichText = (text) => {
             if (!text) return '';
             if (/<[a-z][\s\S]*>/i.test(text)) return text;
-            return text.replace(/\n/g, '<br/>');
+            return esc(text).replace(/\n/g, '<br/>');
         };
 
         function toggleMenu() {
@@ -212,7 +218,7 @@
             document.getElementById('overlay').classList.toggle('active');
         }
 
-        function showView(viewId) {
+        function showView(viewId, errorText = '') {
             document.getElementById('view-loading').classList.add('hidden');
             document.getElementById('view-login').classList.add('hidden');
             document.getElementById('view-dashboard').classList.add('hidden');
@@ -220,11 +226,53 @@
             document.getElementById('main-header').classList.remove('hidden');
             document.getElementById(viewId).classList.remove('hidden');
             
-            if(patientData) {
+            if (viewId === 'view-login' && errorText) {
+                const errBox = document.getElementById('login-error');
+                errBox.innerText = errorText;
+                errBox.classList.remove('hidden');
+            }
+            
+            if (patientData) {
                 document.getElementById('btn-logout').classList.remove('hidden');
             } else {
                 document.getElementById('btn-logout').classList.add('hidden');
             }
+        }
+
+        // Parse shared prescription ID or UPID from hash, query, or pathname
+        function extractRouteToken() {
+            const rawHash = (window.location.hash || '').replace(/^#\/?/, '').trim();
+            if (rawHash) {
+                if (rawHash.startsWith('reports/')) {
+                    return { type: 'upid', value: decodeURIComponent(rawHash.replace(/^reports\//, '').split(/[?#]/)[0]) };
+                }
+                return { type: 'auto', value: decodeURIComponent(rawHash.split(/[?#]/)[0]) };
+            }
+            const params = new URLSearchParams(window.location.search);
+            const qId = params.get('id') || params.get('upid');
+            if (qId) return { type: 'auto', value: qId.trim() };
+
+            const cleanPath = window.location.pathname.replace(/^\/|\/$/g, '');
+            if (cleanPath.startsWith('prescription/')) {
+                return { type: 'auto', value: decodeURIComponent(cleanPath.replace(/^prescription\//, '')) };
+            }
+            return null;
+        }
+
+        function checkSessionVerified(pat) {
+            if (!pat) return false;
+            try {
+                return sessionStorage.getItem(`verified_rx_${pat.id}`) === '1';
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function markSessionVerified(pat) {
+            if (!pat) return;
+            try {
+                sessionStorage.setItem(`verified_rx_${pat.id}`, '1');
+            } catch (e) {}
         }
 
         // Generate Custom Table HTML string
@@ -234,17 +282,17 @@
             
             let html = `<div class="w-fit max-w-full bg-white border border-slate-200 rounded-lg overflow-x-auto mb-4">`;
             if (table.title) {
-                html += `<div class="bg-ice/30 px-3 py-2 border-b border-slate-200 font-bold text-[14px] text-navy">${table.title}</div>`;
+                html += `<div class="bg-ice/30 px-3 py-2 border-b border-slate-200 font-bold text-[14px] text-navy">${esc(table.title)}</div>`;
             }
             html += `<div class="p-1.5"><table class="w-auto min-w-[150px] text-left border-collapse table-auto"><thead><tr>`;
             (table.headers || []).forEach(h => {
-                html += `<th class="border border-slate-200 p-2 bg-slate-50 font-bold text-navy text-[12px]">${h}</th>`;
+                html += `<th class="border border-slate-200 p-2 bg-slate-50 font-bold text-navy text-[12px]">${esc(h)}</th>`;
             });
             html += `</tr></thead><tbody>`;
             rows.forEach(row => {
                 html += `<tr>`;
                 row.forEach(cell => {
-                    html += `<td class="border border-slate-200 p-2 text-slate-700 text-[12px] align-top whitespace-pre-wrap">${cell}</td>`;
+                    html += `<td class="border border-slate-200 p-2 text-slate-700 text-[12px] align-top whitespace-pre-wrap">${esc(cell)}</td>`;
                 });
                 html += `</tr>`;
             });
@@ -261,34 +309,46 @@
             document.getElementById('dash-sub').innerText = `UPID: #${patientData.ipId || '--'} • ${patientData.age || '--'} Yrs • ${patientData.gender || '--'}`;
             document.getElementById('dash-date').innerText = patientData.date ? new Date(patientData.date).toLocaleDateString('en-GB') : '--';
 
-            // Exercises
-            const prescribedExData = (patientData.prescribedExercises || []).map(id => siteData.exercises.find(e => e.id === id)).filter(Boolean);
-            if (prescribedExData.length > 0) {
+            // Exercises (Visible right away via shared link, with working root slug links to index.html)
+            const prescribedIds = patientData.prescribedExercises || [];
+            if (prescribedIds.length > 0) {
                 document.getElementById('dash-exercises').classList.remove('hidden');
-                let exHtml = '';
-                prescribedExData.forEach(ex => {
-                    const params = patientData.exerciseParams?.[ex.id] || {};
-                    exHtml += `
-                        <a href="/?view=exercise&id=${slugify(ex.name)}" target="_blank" class="border border-slate-200 rounded-xl overflow-hidden group hover:border-azure transition flex flex-col cursor-pointer bg-white">
-                            <div class="w-full h-56 bg-slate-50 flex items-center justify-center p-3 border-b border-slate-100 relative">
-                                <img src="${ex.imageUrl || ''}" class="max-w-full max-h-full object-contain mix-blend-multiply group-hover:scale-105 transition duration-300" />
-                                <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition duration-300 backdrop-blur-sm">
-                                    <span class="bg-white text-navy font-bold text-sm px-4 py-2 rounded-full shadow-sm">View Full Instructions</span>
+                const prescribedExData = prescribedIds
+                    .map(id => siteData.exercises.find(e => String(e.id) === String(id)))
+                    .filter(Boolean);
+
+                if (prescribedExData.length === 0 && siteData.exercises.length === 0) {
+                    document.getElementById('dash-exercises-grid').innerHTML = `<div class="col-span-full py-6 text-center text-xs text-slate-400 font-medium">Loading prescribed exercises...</div>`;
+                } else {
+                    let exHtml = '';
+                    prescribedExData.forEach(ex => {
+                        const params = patientData.exerciseParams?.[ex.id] || {};
+                        const reps = (params.reps || '').trim();
+                        const sets = (params.sets || '').trim();
+                        const freq = (params.freq || '').trim();
+                        const exSlug = getExerciseSlug(ex);
+                        exHtml += `
+                            <a href="/${encodeURIComponent(exSlug)}" target="_blank" rel="noopener" class="border border-slate-200 rounded-xl overflow-hidden group hover:border-azure transition flex flex-col cursor-pointer bg-white">
+                                <div class="w-full h-56 bg-slate-50 flex items-center justify-center p-3 border-b border-slate-100 relative">
+                                    ${ex.imageUrl ? `<img src="${esc(ex.imageUrl)}" alt="${esc(ex.name)}" class="max-w-full max-h-full object-contain mix-blend-multiply group-hover:scale-105 transition duration-300" />` : `<div class="text-4xl">🏃</div>`}
+                                    <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition duration-300 backdrop-blur-sm">
+                                        <span class="bg-white text-navy font-bold text-sm px-4 py-2 rounded-full shadow-sm">View Full Instructions</span>
+                                    </div>
                                 </div>
-                            </div>
-                            <div class="p-4 flex-1 flex flex-col">
-                                <h4 class="font-bold text-navy text-base mb-2 leading-tight">${ex.name}</h4>
-                                <div class="flex flex-wrap gap-2 text-xs font-bold text-slate-500 mb-2">
-                                    ${params.reps ? `<span class="bg-slate-100 px-2 py-1 rounded">Reps: <span class="text-navy">${params.reps}</span></span>` : ''}
-                                    ${params.sets ? `<span class="bg-slate-100 px-2 py-1 rounded">Sets: <span class="text-navy">${params.sets}</span></span>` : ''}
-                                    ${params.freq ? `<span class="bg-slate-100 px-2 py-1 rounded">Freq: <span class="text-navy">${params.freq}</span></span>` : ''}
+                                <div class="p-4 flex-1 flex flex-col">
+                                    <h4 class="font-bold text-navy text-base mb-2 leading-tight">${esc(ex.name)}</h4>
+                                    <div class="flex flex-wrap gap-2 text-xs font-bold text-slate-500 mb-2">
+                                        ${reps ? `<span class="bg-slate-100 px-2 py-1 rounded">Reps: <span class="text-navy">${esc(reps)}</span></span>` : ''}
+                                        ${sets ? `<span class="bg-slate-100 px-2 py-1 rounded">Sets: <span class="text-navy">${esc(sets)}</span></span>` : ''}
+                                        ${freq ? `<span class="bg-slate-100 px-2 py-1 rounded">Freq: <span class="text-navy">${esc(freq)}</span></span>` : ''}
+                                    </div>
+                                    ${params.note ? `<p class="text-xs text-slate-600 italic bg-blue-50/50 p-2.5 rounded-lg border border-blue-100 mt-auto">${esc(params.note)}</p>` : ''}
                                 </div>
-                                ${params.note ? `<p class="text-xs text-slate-600 italic bg-blue-50/50 p-2.5 rounded-lg border border-blue-100 mt-auto">${params.note}</p>` : ''}
-                            </div>
-                        </a>
-                    `;
-                });
-                document.getElementById('dash-exercises-grid').innerHTML = exHtml;
+                            </a>
+                        `;
+                    });
+                    document.getElementById('dash-exercises-grid').innerHTML = exHtml;
+                }
             } else {
                 document.getElementById('dash-exercises').classList.add('hidden');
             }
@@ -323,7 +383,7 @@
                 }
 
                 if (patientData.diagnosis) {
-                    medHtml += `<div class="border-t border-slate-100 pt-6"><h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Diagnosis</h3><p class="text-lg font-bold text-azure">${patientData.diagnosis}</p></div>`;
+                    medHtml += `<div class="border-t border-slate-100 pt-6"><h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Diagnosis</h3><p class="text-lg font-bold text-azure">${esc(patientData.diagnosis)}</p></div>`;
                 }
 
                 if (patientData.treatmentNote) {
@@ -333,11 +393,22 @@
                 if(treatTables.length > 0) {
                     medHtml += `<div class="flex flex-wrap gap-4">${treatTables.map(createCustomTableHtml).join('')}</div>`;
                 }
-                document.getElementById('medical-data-container').innerHTML = medHtml;
+
+                if (patientData.reports && patientData.reports.length > 0) {
+                    medHtml += `<div class="border-t border-slate-100 pt-6"><h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">Attached Reports</h3><div class="grid grid-cols-2 sm:grid-cols-4 gap-3">` +
+                        patientData.reports.map(r => `
+                            <a href="${esc(r.url)}" target="_blank" rel="noopener" class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50 hover:border-azure transition flex flex-col">
+                                <div class="h-24 flex items-center justify-center overflow-hidden">${(r.type || '').startsWith('image/') ? `<img src="${esc(r.url)}" class="w-full h-full object-cover" />` : `<i class="ph-fill text-3xl ${(r.type || '').includes('pdf') ? 'ph-file-pdf text-red-400' : 'ph-file text-slate-400'}"></i>`}</div>
+                                <div class="p-2 truncate text-xs font-bold text-navy text-center bg-white border-t border-slate-100">${esc(r.name || 'Report')}</div>
+                            </a>
+                        `).join('') + `</div></div>`;
+                }
+
+                document.getElementById('medical-data-container').innerHTML = medHtml || `<p class="text-sm text-slate-400 text-center py-4">No additional clinical notes recorded.</p>`;
 
                 // Build Reassessment Area
                 const reTables = (patientData.customTables || []).filter(t => t.section === 'reassessment');
-                const hasReTables = patientData.reassessmentTables?.length > 0 && patientData.reassessmentTables[0].records?.length > 0;
+                const hasReTables = (patientData.reassessmentTables || []).some(rt => rt.trackedMetrics?.length > 0 && rt.records?.length > 0);
                 
                 if (reTables.length > 0 || hasReTables) {
                     document.getElementById('reassessment-area').classList.remove('hidden');
@@ -353,7 +424,7 @@
                             
                             reHtml += `
                             <div class="border border-slate-200 rounded-xl overflow-hidden mb-6">
-                                <div class="bg-slate-50 px-4 py-3 font-bold text-base text-navy border-b border-slate-200">${rtable.title}</div>
+                                <div class="bg-slate-50 px-4 py-3 font-bold text-base text-navy border-b border-slate-200">${esc(rtable.title)}</div>
                                 <div class="overflow-x-auto p-2">
                                     <table class="w-full table-auto border-collapse text-sm border border-slate-200 bg-white">
                                         <thead>
@@ -363,9 +434,11 @@
                             rtable.trackedMetrics.forEach(m => {
                                 reHtml += `<th class="p-0 border border-slate-200 bg-slate-50">
                                     <div class="p-2 text-center font-bold text-navy">
-                                        <span class="text-[10px] text-slate-400 uppercase block">${m.type}</span>${m.title}
+                                        <span class="text-[10px] text-slate-400 uppercase block">${esc(m.type)}</span>${esc(m.title)}
                                     </div>
-                                    ${m.isBilateral ? `<div class="flex w-full border-t border-slate-200 text-xs"><div class="flex-1 py-1.5 text-center border-r border-slate-200">R</div><div class="flex-1 py-1.5 text-center">L</div></div>` : ''}
+                                    ${m.isBilateral && (m.type==='ROM'||m.type==='MMT') ? `<div class="flex w-full border-t border-slate-200 text-xs"><div class="flex-1 py-1.5 text-center border-r border-slate-200">R</div><div class="flex-1 py-1.5 text-center">L</div></div>` : ''}
+                                    ${m.type==='ROM with VAS' ? `<div class="flex w-full border-t border-slate-200 text-xs"><div class="flex-1 py-1.5 text-center border-r border-slate-200">VAS</div><div class="flex-1 py-1.5 text-center">${m.romMode==='Passive'?'PROM':'AROM'}</div></div>` : ''}
+                                    ${m.type==='Custom 2-Column' ? `<div class="flex w-full border-t border-slate-200 text-xs"><div class="flex-1 py-1.5 text-center border-r border-slate-200">${esc(m.col1)}</div><div class="flex-1 py-1.5 text-center">${esc(m.col2)}</div></div>` : ''}
                                 </th>`;
                             });
 
@@ -375,10 +448,15 @@
                                 reHtml += `<tr><td class="p-2 border border-slate-200 font-bold">${rec.date ? new Date(rec.date).toLocaleDateString('en-GB') : ''}</td>`;
                                 rtable.trackedMetrics.forEach(m => {
                                     const v = rec.values ? rec.values[m.id] : null;
-                                    if (m.isBilateral) {
-                                        reHtml += `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[40px]"><div class="flex-1 border-r border-slate-200 flex items-center justify-center p-2">${v?.r||'-'}</div><div class="flex-1 flex items-center justify-center p-2">${v?.l||'-'}</div></div></td>`;
+                                    const vv = (v && typeof v === 'object') ? v : {};
+                                    if (m.isBilateral && (m.type==='ROM'||m.type==='MMT')) {
+                                        reHtml += `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[40px]"><div class="flex-1 border-r border-slate-200 flex items-center justify-center p-2">${esc(vv.r||'-')}</div><div class="flex-1 flex items-center justify-center p-2">${esc(vv.l||'-')}</div></div></td>`;
+                                    } else if (m.type==='ROM with VAS') {
+                                        reHtml += `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[40px]"><div class="flex-1 border-r border-slate-200 flex items-center justify-center p-2">${esc(vv.vas||'-')}</div><div class="flex-1 flex items-center justify-center p-2">${esc(vv.rom||'-')}</div></div></td>`;
+                                    } else if (m.type==='Custom 2-Column') {
+                                        reHtml += `<td class="p-0 border border-slate-200"><div class="flex h-full min-h-[40px]"><div class="flex-1 border-r border-slate-200 flex items-center justify-center p-2">${esc(vv.c1||'-')}</div><div class="flex-1 flex items-center justify-center p-2">${esc(vv.c2||'-')}</div></div></td>`;
                                     } else {
-                                        reHtml += `<td class="p-2 border border-slate-200 text-center">${v||'-'}</td>`;
+                                        reHtml += `<td class="p-2 border border-slate-200 text-center">${esc(v||'-')}</td>`;
                                     }
                                 });
                                 reHtml += `</tr>`;
@@ -394,10 +472,56 @@
             }
         }
 
+        async function loadPrescriptionFromRoute() {
+            const token = extractRouteToken();
+            if (!token || !token.value) {
+                patientData = null;
+                isPhoneVerified = false;
+                showView('view-login');
+                return;
+            }
+
+            const colRef = dbRecords.collection('artifacts').doc('physiocare-tracker').collection('public').doc('data').collection('patients');
+
+            try {
+                let foundDoc = null;
+
+                // 1. Try direct Firestore document ID lookup (used by Share button & QR code)
+                if (token.type === 'auto') {
+                    const docSnap = await colRef.doc(token.value).get();
+                    if (docSnap.exists) {
+                        foundDoc = { id: docSnap.id, ...docSnap.data() };
+                    }
+                }
+
+                // 2. Fallback: lookup by UPID (ipId) if link used #/reports/<upid> or 4-digit UPID
+                if (!foundDoc) {
+                    const qSnap = await colRef.where('ipId', '==', token.value).limit(1).get();
+                    if (!qSnap.empty) {
+                        const d = qSnap.docs[0];
+                        foundDoc = { id: d.id, ...d.data() };
+                    }
+                }
+
+                if (foundDoc && foundDoc.isPublished) {
+                    patientData = foundDoc;
+                    isPhoneVerified = checkSessionVerified(foundDoc);
+                    buildDashboard();
+                } else {
+                    patientData = null;
+                    isPhoneVerified = false;
+                    window.location.hash = '';
+                    showView('view-login', 'Record not found or not yet published by your doctor.');
+                }
+            } catch (e) {
+                showView('view-login', 'Database fetch failed. Please try again.');
+            }
+        }
+
         // API Setup & Boot
         function bootApplication() {
-            // 1. Fetch Realtime DB Setup Info
-            dbSite.ref('site').on('value', (snapshot) => {
+            // 1. Fetch Realtime DB Setup Info (Logo + Exercises)
+            dbSite.ref('site').once('value').then((snapshot) => {
                 if (snapshot.exists()) {
                     const data = snapshot.val();
                     let exArray = [];
@@ -412,40 +536,24 @@
                         document.getElementById('clinic-logo').classList.remove('hidden');
                         document.getElementById('clinic-logo-fallback').classList.add('hidden');
                     }
-                    if(patientData) buildDashboard(); // Re-render if patient data already loaded
+                    if(patientData) buildDashboard();
                 }
-            });
+            }).catch(() => {});
 
             // 2. Authenticate and Route
             authRecords.onAuthStateChanged((user) => {
                 if (!user) {
-                    authRecords.signInAnonymously().catch(e => {
+                    authRecords.signInAnonymously().catch(() => {
                         document.getElementById('loading-text').innerText = "Network Auth Failed. Please refresh.";
                     });
-                } else {
-                    // Check URL for Patient ID Hash
-                    const hash = window.location.hash.replace('#/', '');
-                    if (hash && hash.length > 3) {
-                        dbRecords.collection('artifacts').doc('physiocare-tracker').collection('public').doc('data').collection('patients').doc(hash).get()
-                        .then(docSnap => {
-                            if (docSnap.exists && docSnap.data().isPublished) {
-                                patientData = { id: docSnap.id, ...docSnap.data() };
-                                isPhoneVerified = false;
-                                buildDashboard();
-                            } else {
-                                alert("Record not found or not published.");
-                                window.location.hash = '';
-                                showView('view-login');
-                            }
-                        }).catch(e => {
-                            alert("Database fetch failed.");
-                            showView('view-login');
-                        });
-                    } else {
-                        // No Hash -> Show Login
-                        showView('view-login');
-                    }
+                } else if (!currentAuthedUser) {
+                    currentAuthedUser = user;
+                    loadPrescriptionFromRoute();
                 }
+            });
+
+            window.addEventListener('hashchange', () => {
+                if (currentAuthedUser) loadPrescriptionFromRoute();
             });
         }
 
@@ -454,26 +562,43 @@
             e.preventDefault();
             const btn = document.getElementById('btn-login-submit');
             const errBox = document.getElementById('login-error');
-            const inputId = document.getElementById('login-id').value.toLowerCase().replace(/\s+/g, '');
-            const inputPhone = document.getElementById('login-phone').value.replace(/\s+/g, '').replace(/[^0-9]/g, '');
+            const inputId = document.getElementById('login-id').value.toLowerCase().trim();
+            const inputPhone = normalizePhone(document.getElementById('login-phone').value);
 
             btn.innerText = "Searching...";
             errBox.classList.add('hidden');
 
             try {
-                const querySnap = await dbRecords.collection('artifacts').doc('physiocare-tracker').collection('public').doc('data').collection('patients').where("ipId", "==", inputId).get();
+                const colRef = dbRecords.collection('artifacts').doc('physiocare-tracker').collection('public').doc('data').collection('patients');
+                const querySnap = await colRef.where("ipId", "==", inputId).get();
                 let match = null;
                 querySnap.forEach((doc) => {
                     const p = doc.data();
                     if (p.isPublished) {
-                        const dbPhone = (p.contact || '').replace(/\s+/g, '').replace(/[^0-9]/g, '');
-                        if (dbPhone === inputPhone) match = { id: doc.id, ...p };
+                        const dbPhone = normalizePhone(p.contact);
+                        if (dbPhone && dbPhone === inputPhone) match = { id: doc.id, ...p };
                     }
                 });
+
+                // Fallback: search by phone number in case patient entered their Name instead of UPID
+                if (!match && inputPhone) {
+                    const allSnap = await colRef.where("isPublished", "==", true).get();
+                    allSnap.forEach((doc) => {
+                        if (match) return;
+                        const p = doc.data();
+                        const dbPhone = normalizePhone(p.contact);
+                        const dbName = (p.name || '').toLowerCase().trim();
+                        const dbUpid = (p.ipId || '').toLowerCase().trim();
+                        if (dbPhone === inputPhone && (dbUpid === inputId || dbName === inputId)) {
+                            match = { id: doc.id, ...p };
+                        }
+                    });
+                }
 
                 if (match) {
                     patientData = match;
                     isPhoneVerified = true;
+                    markSessionVerified(match);
                     window.location.hash = `#/${match.id}`;
                     buildDashboard();
                 } else {
@@ -490,11 +615,12 @@
         function handleUnlock(e) {
             e.preventDefault();
             const errBox = document.getElementById('unlock-error');
-            const cleanInput = document.getElementById('unlock-phone').value.replace(/\s+/g, '').replace(/[^0-9]/g, '');
-            const dbPhone = (patientData.contact || '').replace(/\s+/g, '').replace(/[^0-9]/g, '');
+            const cleanInput = normalizePhone(document.getElementById('unlock-phone').value);
+            const dbPhone = normalizePhone(patientData.contact);
             
-            if (cleanInput === dbPhone) {
+            if (cleanInput && cleanInput === dbPhone) {
                 isPhoneVerified = true;
+                markSessionVerified(patientData);
                 errBox.classList.add('hidden');
                 buildDashboard();
             } else {
@@ -504,6 +630,9 @@
         }
 
         function handleLogout() {
+            if (patientData) {
+                try { sessionStorage.removeItem(`verified_rx_${patientData.id}`); } catch (e) {}
+            }
             patientData = null;
             isPhoneVerified = false;
             document.getElementById('login-id').value = '';
