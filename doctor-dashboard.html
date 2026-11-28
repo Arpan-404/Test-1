@@ -204,7 +204,7 @@
             currentDoctor: null, patientLoginId: '', patientLoginPhone: '',
             exercises: [], activeTab: 'rx', exSearchQuery: '',
             isUploading: false, isMetricModalOpen: false, activeReassessmentTableId: null,
-            showLinkCopied: false, formData: null, patientsUnsub: null,
+            showLinkCopied: false, formData: null, patientsUnsub: null, sessionCheckedForUid: null,
             modal: { type: 'ROM', romMode: 'Active', joint: 'Cervical', moveIdx: 0, side: 'R', customName: '', col1: 'Col 1', col2: 'Col 2' }
         };
 
@@ -224,24 +224,42 @@
         // ==========================================
         window.app = {
             init: async () => {
+                // Failsafe: never stay stuck on loading screen longer than 8 seconds
+                const bootFailsafe = setTimeout(() => {
+                    if (state.isConnecting || state.isCheckingSession) {
+                        state.isConnecting = false;
+                        state.isCheckingSession = false;
+                        if (!window.location.hash.startsWith('#/reports/')) {
+                            state.viewMode = 'patient_login_form';
+                        }
+                        app.render();
+                    }
+                }, 8000);
+
                 try { await setPersistence(auth, browserLocalPersistence); } catch(e) {}
                 
-                // Handle redirect result if mobile Chrome fell back to signInWithRedirect
-                try {
-                    await getRedirectResult(auth);
-                } catch (redirectErr) {
-                    state.loginError = formatAuthError(redirectErr);
-                }
+                // Non-blocking redirect check
+                getRedirectResult(auth).catch((redirectErr) => {
+                    if (redirectErr) {
+                        state.loginError = formatAuthError(redirectErr);
+                        app.render();
+                    }
+                });
 
                 onAuthStateChanged(auth, async (u) => {
                     if (u) {
+                        clearTimeout(bootFailsafe);
                         state.user = u;
                         state.isConnecting = false;
-                        await app.checkSession();
+                        if (state.sessionCheckedForUid !== u.uid) {
+                            state.sessionCheckedForUid = u.uid;
+                            await app.checkSession();
+                        }
                     } else {
                         try {
                             await signInAnonymously(auth);
                         } catch (e) {
+                            clearTimeout(bootFailsafe);
                             state.isConnecting = false;
                             state.isCheckingSession = false;
                             state.viewMode = 'patient_login_form';
@@ -255,22 +273,23 @@
             
             checkSession: async () => {
                 if (!state.user) {
-                    if (!state.isConnecting) state.isCheckingSession = false;
+                    state.isCheckingSession = false;
                     app.render();
                     return;
                 }
                 
-                // Fetch public exercises from Realtime DB
-                try {
-                    const snap = await get(ref(rtdbSite, 'site/exercises'));
+                // Fetch public exercises from Realtime DB (non-blocking)
+                get(ref(rtdbSite, 'site/exercises')).then((snap) => {
                     if (snap.exists()) {
                         const data = snap.val();
                         state.exercises = (Array.isArray(data) ? data.filter(Boolean) : Object.keys(data).map(k => ({ ...data[k], id: data[k].id || k }))).reverse();
+                        if (state.viewMode === 'patient' && state.activeTab === 'ex') app.render();
                     }
-                } catch (e) {}
+                }).catch(() => {});
 
                 // Attach Firestore snapshot listener once
                 if (!state.patientsUnsub) {
+                    let initialSnapshotHandled = false;
                     state.patientsUnsub = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'patients'), (snap) => {
                         const data = [];
                         snap.forEach(docSnap => {
@@ -286,13 +305,21 @@
                         });
                         state.allPatients = data;
                         state.isPatientsLoaded = true;
-                        app.verifyAuthRoute();
+                        if (!initialSnapshotHandled) {
+                            initialSnapshotHandled = true;
+                            app.verifyAuthRoute();
+                        } else if (state.viewMode === 'home') {
+                            app.render();
+                        }
                     }, () => {
                         state.isPatientsLoaded = true;
-                        app.verifyAuthRoute();
+                        if (!initialSnapshotHandled) {
+                            initialSnapshotHandled = true;
+                            app.verifyAuthRoute();
+                        }
                     });
                 } else {
-                    app.verifyAuthRoute();
+                    await app.verifyAuthRoute();
                 }
             },
 
