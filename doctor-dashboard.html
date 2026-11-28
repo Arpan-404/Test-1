@@ -541,6 +541,7 @@
                                     const parsed = Date.parse(rec.createdAt);
                                     if (!isNaN(parsed)) return parsed;
                                 }
+                                if (typeof rec.updatedAt === 'number') return rec.updatedAt;
                                 if (rec.date) {
                                     const parsedDate = Date.parse(rec.date);
                                     if (!isNaN(parsedDate)) return parsedDate;
