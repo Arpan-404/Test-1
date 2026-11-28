@@ -524,175 +524,31 @@
                         ...state.formData, doctorId: state.user.uid, doctorEmail: state.user.email,
                         doctorName: state.currentDoctor?.name || 'Dr. Arpan Das (PT)', doctorPhone: state.currentDoctor?.phone || '9641568109',
                         doctorQual: state.currentDoctor?.qualification || 'BPT (KPC Medical College)', doctorDesignation: state.currentDoctor?.designation || 'Consultant Physiotherapist',
-                        doctorReg: state.currentDoctor?.regNumber || 'Reg. No 202105633'
+                        doctorReg: state.currentDoctor?.regNumber || 'Reg. No 202105633',
+                        createdAt: state.formData.createdAt || Date.now(),
+                        updatedAt: Date.now()
                     };
                     delete toSave.trackedMetrics;
                     delete toSave.records;
-                    if (toSave.customTables) {
-                        toSave.customTables = toSave.customTables.map(t => ({ ...t, rows: JSON.stringify(t.rows) }));
-                    }
-                    Object.keys(toSave).forEach(k => { if (toSave[k] === undefined) delete toSave[k]; });
-                    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'patients', state.formData.id), toSave);
-                    state.draftPatient = null;
-                    showToast('Record saved successfully');
-                } catch (e) {
-                    showToast(`Failed to save: ${e.message}`, true);
-                } finally {
-                    setTimeout(() => {
-                        state.isSaving = false;
-                        app.renderHeaderOnly();
-                    }, 300);
-                }
-            },
-
-            // --- FORM BINDINGS ---
-            updateField: (f, v) => { state.formData[f] = v; },
-            autoResize: (el) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; },
-            setTab: (t) => { state.activeTab = t; app.render(); },
-            togglePublish: async () => {
-                if (state.authRole === 'patient') return;
-                state.formData.isPublished = !state.formData.isPublished;
-                app.render();
-                await app.savePatient();
-                app.render();
-            },
-            copyLink: () => {
-                const url = `${window.location.origin}/prescription.html#/${state.formData.id}`;
-                navigator.clipboard.writeText(url).then(() => {
-                    state.showLinkCopied = true;
-                    showToast('Prescription link copied!');
-                    app.render();
-                    setTimeout(() => { state.showLinkCopied = false; app.render(); }, 2000);
-                }).catch(() => {
-                    showToast('Unable to copy link', true);
-                });
-            },
-            openWhatsApp: () => {
-                const digits = (state.formData.contact || '').replace(/[^0-9]/g, '');
-                if (!digits) {
-                    showToast('Please enter a patient phone number first', true);
-                    return;
-                }
-                const targetPhone = digits.length === 10 ? `91${digits}` : digits;
-                const link = `${window.location.origin}/prescription.html#/${state.formData.id}`;
-                window.open(`https://wa.me/${targetPhone}?text=${encodeURIComponent(`Hello ${state.formData.name || 'Patient'}, here is your updated prescription (UPID #${state.formData.ipId}): ${link}`)}`, '_blank');
-            },
-            
-            // Custom Tables
-            addCustomTable: (sec) => { state.formData.customTables.push({ id: generateId(), section: sec, title: '', headers: ['Col 1', 'Col 2'], rows: [['', '']] }); app.render(); },
-            removeCustomTable: (id) => { state.formData.customTables = state.formData.customTables.filter(t => t.id !== id); app.render(); },
-            updCTitle: (id, v) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.title = v; },
-            updCHeader: (id, idx, v) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.headers[idx] = v; },
-            updCCell: (id, rIdx, cIdx, v) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.rows[rIdx][cIdx] = v; },
-            addCRow: (id) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.rows.push(Array(t.headers.length).fill('')); app.render(); },
-            addCCol: (id) => { const t = state.formData.customTables.find(x => x.id === id); if (t) { t.headers.push('New Col'); t.rows.forEach(r => r.push('')); } app.render(); },
-            removeCRow: (id, idx) => { const t = state.formData.customTables.find(x => x.id === id); if (t) t.rows.splice(idx, 1); app.render(); },
-            removeCCol: (id, idx) => { const t = state.formData.customTables.find(x => x.id === id); if (t) { t.headers.splice(idx, 1); t.rows.forEach(r => r.splice(idx, 1)); } app.render(); },
-
-            // Reassessment Tables
-            addRTable: () => { state.formData.reassessmentTables.push({ id: generateId(), title: 'Progression Tracking', trackedMetrics: [], records: [] }); app.render(); },
-            removeRTable: (id) => { state.formData.reassessmentTables = state.formData.reassessmentTables.filter(t => t.id !== id); app.render(); },
-            updRTitle: (id, v) => { const t = state.formData.reassessmentTables.find(x => x.id === id); if (t) t.title = v; },
-            addRRow: (id) => { const t = state.formData.reassessmentTables.find(x => x.id === id); if (t) t.records.push({ id: generateId(), date: new Date().toISOString().split('T')[0], values: {} }); app.render(); },
-            removeRRow: (tId, rId) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) t.records = t.records.filter(r => r.id !== rId); app.render(); },
-            updRDate: (tId, rId, v) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { const r = t.records.find(x => x.id === rId); if (r) r.date = v; } },
-            updRCell: (tId, rId, mId, v) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { const r = t.records.find(x => x.id === rId); if (r) r.values[mId] = v; } },
-            updRMultiCell: (tId, rId, mId, sub, v) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { const r = t.records.find(x => x.id === rId); if (r) { if (!r.values[mId]) r.values[mId] = {}; r.values[mId][sub] = v; } } },
-            removeRMetric: (tId, mId) => { const t = state.formData.reassessmentTables.find(x => x.id === tId); if (t) { t.trackedMetrics = t.trackedMetrics.filter(m => m.id !== mId); t.records.forEach(r => delete r.values[mId]); app.render(); } },
-
-            // Metric Modal
-            openMModal: (tId) => { state.activeReassessmentTableId = tId; state.isMetricModalOpen = true; app.render(); },
-            closeMModal: () => { state.isMetricModalOpen = false; app.render(); },
-            updMState: (f, v) => { state.modal[f] = v; if (f === 'joint') state.modal.moveIdx = 0; document.getElementById('modal-content').innerHTML = app.getModalInnerHtml(); },
-            addMetric: () => {
-                const { type, romMode, joint, moveIdx, side, customName, col1, col2 } = state.modal;
-                let title = '', norm = '', isBi = false;
-                const mv = JOINTS_DATA[joint][moveIdx];
-                if (type === 'ROM') { title = `${romMode} ${joint} ${mv.name}`; norm = mv.normal; isBi = mv.type === 'bilateral'; }
-                else if (type === 'ROM with VAS') { title = `${joint} ${mv.name}`; norm = mv.normal; if (mv.type === 'bilateral') title += ` (${side})`; isBi = false; }
-                else if (type === 'MMT') { title = `${joint} ${mv.name}`; isBi = mv.type === 'bilateral'; norm = '5/5'; }
-                else if (type === 'VAS') { title = customName || 'VAS'; isBi = false; norm = '0-10'; }
-                else if (type === 'Custom 2-Column') { title = customName || 'Custom Tracker'; isBi = false; }
-                else { title = customName || 'Custom Column'; isBi = false; norm = ''; }
-                const t = state.formData.reassessmentTables.find(x => x.id === state.activeReassessmentTableId);
-                if (t) t.trackedMetrics.push({ id: generateId(), type, title, isBilateral: isBi, normal: norm, romMode, col1, col2 });
-                app.closeMModal();
-            },
-
-            // Exercises
-            searchEx: (v) => { state.exSearchQuery = v; document.getElementById('ex-list').innerHTML = app.getExListHtml(); },
-            toggleEx: (id) => {
-                if (state.authRole === 'patient') return;
-                const idx = state.formData.prescribedExercises.indexOf(id);
-                if (idx > -1) { state.formData.prescribedExercises.splice(idx, 1); delete state.formData.exerciseParams[id]; }
-                else { state.formData.prescribedExercises.push(id); state.formData.exerciseParams[id] = { reps: '10', sets: '3', freq: '2x/Day', note: '' }; }
-                app.render(); 
-            },
-            updExParam: (id, f, v) => { if (state.formData.exerciseParams[id]) state.formData.exerciseParams[id][f] = v; },
-
-            // Reports
-            uploadFile: async (e) => {
-                const file = e.target.files[0];
-                if (!file) return;
-                state.isUploading = true;
-                app.render();
-                const fd = new FormData();
-                fd.append('file', file);
-                fd.append('upload_preset', 'physiocare_preset');
-                try {
-                    const res = await fetch(`https://api.cloudinary.com/v1_1/desvmq2l9/auto/upload`, { method: 'POST', body: fd });
-                    const data = await res.json();
-                    if (data.secure_url) {
-                        if (!state.formData.reports) state.formData.reports = [];
-                        state.formData.reports.push({ id: generateId(), url: data.secure_url, name: file.name, type: file.type || 'unknown', date: new Date().toISOString() });
-                        showToast('Report uploaded');
-                    } else {
-                        showToast(data.error?.message || 'Upload failed', true);
-                    }
-                } catch (err) {
-                    showToast('Network error during upload', true);
-                } finally {
-                    state.isUploading = false;
-                    app.render();
-                }
-            },
-            removeReport: async (id) => {
-                const confirmed = await showConfirm('Remove Report?', 'This attached report will be removed from this record.');
-                if (confirmed) {
-                    state.formData.reports = state.formData.reports.filter(r => r.id !== id);
-                    app.render();
-                }
-            },
-
-            // --- VIEW GENERATORS ---
-            render: () => {
-                const root = document.getElementById('root');
-                if (state.isConnecting || state.isCheckingSession) {
-                    root.innerHTML = `<div style="height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;font-family:sans-serif;color:#1e3a8a;"><div class="native-loader"></div><div style="font-weight:bold;font-size:1.1rem;">Loading PhysioCare...</div></div>`;
-                    return;
-                }
-                
-                if (state.viewMode === 'patient_login_form') {
-                    root.innerHTML = `
-                    <div class="min-h-screen bg-appbg flex flex-col items-center justify-center p-4 relative">
-                        <button onclick="app.doctorLogin()" ${state.isSigningIn ? 'disabled' : ''} class="absolute top-4 right-4 flex items-center gap-1.5 bg-white border border-slate-200 text-navy px-3 py-1.5 rounded-full text-xs font-bold shadow-sm hover:bg-slate-50 disabled:opacity-60">
-                            <i class="ph-bold ph-stethoscope"></i> ${state.isSigningIn ? 'Connecting...' : 'Staff'}
-                        </button>
-                        <div class="max-w-sm w-full bg-surface rounded-xl shadow-soft border border-slate-200 p-6">
-                            <div class="text-center mb-6">
-                                <i class="ph-fill ph-activity text-4xl text-azure mb-1"></i>
-                                <h1 class="text-xl font-bold text-navy">Patient Records</h1>
-                            </div>
-                            <form onsubmit="app.patientLogin(event)" class="space-y-4">
-                                ${state.loginError ? `<div class="p-2.5 bg-red-50 text-red-600 text-xs rounded-lg border border-red-200 leading-relaxed font-medium">${esc(state.loginError)}</div>` : ''}
-                                <div class="space-y-1"><label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Patient Name or UPID</label><input type="text" required value="${esc(state.patientLoginId)}" oninput="state.patientLoginId=this.value" placeholder="e.g. John or 4092" class="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-azure focus:ring-1 focus:ring-azure" /></div>
-                                <div class="space-y-1"><label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Mobile Number</label><input type="tel" required value="${esc(state.patientLoginPhone)}" oninput="state.patientLoginPhone=this.value" placeholder="9876543210" class="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-azure focus:ring-1 focus:ring-azure" /></div>
-                                <button type="submit" class="w-full bg-azure text-white font-bold py-2.5 rounded-md hover:bg-navy shadow-sm mt-2 text-sm">View Records</button>
-                            </form>
-                        </div>
-                    </div>`;
+// ... existing code ... -->
                 } else if (state.viewMode === 'home') {
-                    const docsPts = state.allPatients.filter(p => p.doctorId === state.user?.uid || (p.doctorEmail && state.user?.email && p.doctorEmail.toLowerCase() === state.user.email.toLowerCase()));
+                    const docsPts = state.allPatients
+                        .filter(p => p.doctorId === state.user?.uid || (p.doctorEmail && state.user?.email && p.doctorEmail.toLowerCase() === state.user.email.toLowerCase()))
+                        .sort((a, b) => {
+                            const getOrderTime = (rec) => {
+                                if (typeof rec.createdAt === 'number') return rec.createdAt;
+                                if (rec.createdAt) {
+                                    const parsed = Date.parse(rec.createdAt);
+                                    if (!isNaN(parsed)) return parsed;
+                                }
+                                if (rec.date) {
+                                    const parsedDate = Date.parse(rec.date);
+                                    if (!isNaN(parsedDate)) return parsedDate;
+                                }
+                                return 0;
+                            };
+                            return getOrderTime(b) - getOrderTime(a);
+                        });
                     const q = state.searchQuery.toLowerCase();
                     const pts = docsPts.filter(p => (p.ipId||'').toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.contact||'').includes(q) || (p.diagnosis||'').toLowerCase().includes(q));
                     
