@@ -6,7 +6,7 @@
     <title>Admin Panel - Physio Hub</title>
     <link rel="icon" type="image/png" href="/favicon.png">
     
-    <!-- Pure Firebase Compat Libraries (No Modules, No React, No Crashes) -->
+    <!-- Firebase Compat Libraries -->
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -24,7 +24,9 @@
     <script>
         window.addEventListener('error', function(event) {
             const root = document.getElementById('root');
-            if(root && event.message) root.innerHTML = '<div style="padding: 2rem; color: #dc2626; font-family: monospace; text-align: center; margin-top: 50px;"><b>System Error:</b><br/>' + event.message + '</div>';
+            if(root && event.message) {
+                root.innerHTML = '<div style="padding: 2rem; color: #dc2626; font-family: monospace; text-align: center; margin-top: 50px;"><b>System Error:</b><br/>' + event.message + '</div>';
+            }
         });
     </script>
 
@@ -41,7 +43,7 @@
 
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-        body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; background: var(--appbg); color: #0f172a; overflow-x: hidden;}
+        body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; background: #f4f7fb; color: #0f172a; overflow-x: hidden; }
         
         .h-scroll::-webkit-scrollbar { display: none; }
         .h-scroll { scrollbar-width: none; }
@@ -74,9 +76,31 @@
 <body>
 
     <!-- TOAST NOTIFICATION -->
-    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] transition-all duration-300 opacity-0 -translate-y-4 pointer-events-none">
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] transition-all duration-300 opacity-0 -translate-y-4 pointer-events-none max-w-[92vw]">
         <div id="toast-content" class="text-white px-4 py-2.5 rounded-full shadow-lg text-sm font-bold flex items-center gap-2 bg-slate-800">
-            <i id="toast-icon" class="ph-bold ph-check-circle text-emerald-400"></i> <span id="toast-msg">Success</span>
+            <i id="toast-icon" class="ph-bold ph-check-circle text-emerald-400 shrink-0"></i> <span id="toast-msg" class="truncate">Success</span>
+        </div>
+    </div>
+
+    <!-- CUSTOM CONFIRM / PROMPT MODAL (Replaces browser confirm/prompt) -->
+    <div id="dialog-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[9998] flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-sm w-full p-5 space-y-4">
+            <div class="flex items-start gap-3">
+                <div id="dialog-icon-wrap" class="w-9 h-9 rounded-full bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                    <i id="dialog-icon" class="ph-bold ph-warning text-lg"></i>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <h3 id="dialog-title" class="text-base font-black text-navy">Confirm Action</h3>
+                    <p id="dialog-desc" class="text-xs text-slate-600 mt-1 leading-relaxed">Are you sure?</p>
+                </div>
+            </div>
+            <div id="dialog-input-wrap" class="hidden">
+                <input type="text" id="dialog-input" placeholder="https://..." class="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-azure" />
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button id="dialog-cancel" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">Cancel</button>
+                <button id="dialog-confirm" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-red-600 hover:bg-red-700 transition">Confirm</button>
+            </div>
         </div>
     </div>
 
@@ -90,10 +114,23 @@
     <div id="view-login" class="hidden min-h-screen bg-appbg flex flex-col items-center justify-center font-sans p-4">
         <div class="max-w-sm w-full bg-surface rounded-2xl shadow-soft border border-slate-200 p-8 text-center">
             <i class="ph-bold ph-shield-check text-5xl text-azure mb-3"></i>
-            <h1 class="text-2xl font-bold text-navy mb-6">Admin Login</h1>
-            <button onclick="handleLogin()" class="w-full flex items-center justify-center gap-2 bg-white border border-slate-300 text-slate-700 py-3 rounded-lg font-bold hover:bg-slate-50 transition shadow-sm">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" class="w-5 h-5"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
-                Continue with Google
+            <h1 class="text-2xl font-bold text-navy mb-2">Admin Login</h1>
+            <p class="text-xs text-slate-500 mb-6">Sign in with your authorized Google account</p>
+            
+            <!-- Detailed Login Error Box -->
+            <div id="login-error-box" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-left">
+                <div class="flex items-start gap-2">
+                    <i class="ph-bold ph-warning-circle text-red-600 text-base mt-0.5 shrink-0"></i>
+                    <div class="text-xs text-red-700 leading-relaxed">
+                        <div id="login-error-title" class="font-bold">Sign-In Failed</div>
+                        <div id="login-error-detail" class="mt-0.5 text-red-600 break-words"></div>
+                    </div>
+                </div>
+            </div>
+
+            <button id="btn-google-login" onclick="handleLogin()" class="w-full flex items-center justify-center gap-2 bg-white border border-slate-300 text-slate-700 py-3 rounded-lg font-bold hover:bg-slate-50 transition shadow-sm disabled:opacity-60">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" class="w-5 h-5 shrink-0"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                <span id="btn-google-login-text">Continue with Google</span>
             </button>
         </div>
     </div>
@@ -120,7 +157,8 @@
                     <a href="#/exercises" class="nav-link w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors text-slate-600 hover:bg-slate-50"><i class="ph-bold ph-person-simple-walk text-lg text-slate-400"></i> Exercises</a>
                 </nav>
             </div>
-            <div class="p-4 border-t border-slate-200">
+            <div class="p-4 border-t border-slate-200 space-y-2">
+                <div id="user-email-badge" class="text-[11px] font-semibold text-slate-500 truncate text-center px-2"></div>
                 <button onclick="handleLogout()" class="w-full flex items-center justify-center gap-2 bg-slate-100 text-slate-600 px-4 py-2.5 rounded-lg text-sm font-bold hover:bg-slate-200 transition"><i class="ph-bold ph-sign-out"></i> Logout</button>
             </div>
         </aside>
@@ -207,9 +245,7 @@
                                 <input type="text" id="list-search" placeholder="Search..." onkeyup="renderActiveList()" class="w-full bg-white border border-slate-200 rounded-md py-2 pl-9 pr-4 outline-none focus:border-azure text-sm" />
                             </div>
                         </div>
-                        <div id="list-container" class="overflow-y-auto flex-1">
-                            <!-- Injected rows -->
-                        </div>
+                        <div id="list-container" class="overflow-y-auto flex-1"></div>
                     </div>
                 </div>
 
@@ -217,7 +253,7 @@
                 <div id="panel-form" class="hidden bg-white form-edge rounded-xl shadow-soft border border-slate-200 flex-col h-[calc(100vh-80px)] sm:h-[calc(100vh-100px)] animate-in slide-in-from-right-4 relative z-20">
                     <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-white shrink-0">
                         <h2 id="form-title" class="text-base font-black text-navy flex items-center gap-2"><button onclick="closeFormAndReturn()" class="text-slate-400 hover:text-navy mr-1"><i class="ph-bold ph-arrow-left"></i></button> Edit Item</h2>
-                        <button onclick="saveForm()" class="bg-azure text-white px-5 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-navy flex items-center gap-1.5"><i class="ph-bold ph-floppy-disk"></i> Save</button>
+                        <button id="btn-save-form" onclick="saveForm()" class="bg-azure text-white px-5 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-navy flex items-center gap-1.5 disabled:opacity-60"><i class="ph-bold ph-floppy-disk"></i> Save</button>
                     </div>
                     
                     <div class="flex-1 overflow-y-auto p-4 field-pad bg-slate-50/30 space-y-5">
@@ -265,7 +301,7 @@
                                 <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 mt-2">
                                     <div class="flex justify-between items-center mb-3">
                                         <label class="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1"><i class="ph-bold ph-list-plus text-azure"></i> Custom Booking Options & Fees</label>
-                                        <button onclick="addPricingOption()" class="text-[10px] font-bold bg-azure text-white px-2 py-1 rounded shadow-sm hover:bg-navy">Add Option</button>
+                                        <button type="button" onclick="addPricingOption()" class="text-[10px] font-bold bg-azure text-white px-2 py-1 rounded shadow-sm hover:bg-navy">Add Option</button>
                                     </div>
                                     <div id="doc-pricing-list"></div>
                                 </div>
@@ -317,7 +353,7 @@
                                 <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 mt-2">
                                     <div class="flex justify-between items-center mb-3">
                                         <label class="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1"><i class="ph-bold ph-list-plus text-azure"></i> Sub-Services & Pricing</label>
-                                        <button onclick="addSubserviceOption()" class="text-[10px] font-bold bg-azure text-white px-2 py-1 rounded shadow-sm hover:bg-navy">Add Sub-service</button>
+                                        <button type="button" onclick="addSubserviceOption()" class="text-[10px] font-bold bg-azure text-white px-2 py-1 rounded shadow-sm hover:bg-navy">Add Sub-service</button>
                                     </div>
                                     <div id="srv-subservices-list"></div>
                                 </div>
@@ -539,9 +575,10 @@
 
     <!-- PURE VANILLA JAVASCRIPT ENGINE -->
     <script>
-        // --- FIREBASE SETUP ---
+        // --- FIREBASE SETUP (Restored authDomain for Google Sign-In) ---
         const siteConfig = {
             apiKey: "AIzaSyAuk3feAZjoHF2VwdWtA0F4lhQKarU0w-4", 
+            authDomain: "clinic-bdf92.firebaseapp.com",
             databaseURL: "https://clinic-bdf92-default-rtdb.firebaseio.com", 
             projectId: "clinic-bdf92"
         };
@@ -549,12 +586,14 @@
         const auth = appSite.auth();
         const dbSite = appSite.database();
         const googleProvider = new firebase.auth.GoogleAuthProvider();
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
 
         // --- GLOBAL STATE ---
         let siteData = { hero: {}, doctors: [], services: [], products: [], articles: [], exercises: [], branches: [] };
         let currentUser = null;
         let activeHash = '#/overview';
         let activeCategory = '';
+        let dbListenerAttached = false;
         
         // Form State
         let currentFormData = {};
@@ -566,16 +605,78 @@
 
         // --- HELPERS ---
         const slugify = (text) => text ? text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : '';
+        const genUid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+        const escHtml = (str) => String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-        function showToast(msg) {
+        function showToast(msg, isError = false) {
             const t = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            const content = document.getElementById('toast-content');
             document.getElementById('toast-msg').innerText = msg;
+
+            if (isError) {
+                content.className = 'text-white px-4 py-2.5 rounded-full shadow-lg text-sm font-bold flex items-center gap-2 bg-red-600';
+                icon.className = 'ph-bold ph-warning-circle text-white shrink-0';
+            } else {
+                content.className = 'text-white px-4 py-2.5 rounded-full shadow-lg text-sm font-bold flex items-center gap-2 bg-slate-800';
+                icon.className = 'ph-bold ph-check-circle text-emerald-400 shrink-0';
+            }
+
             t.classList.remove('opacity-0', '-translate-y-4', 'pointer-events-none');
             t.classList.add('opacity-100', 'translate-y-0');
             setTimeout(() => {
                 t.classList.remove('opacity-100', 'translate-y-0');
                 t.classList.add('opacity-0', '-translate-y-4', 'pointer-events-none');
-            }, 3000);
+            }, 3200);
+        }
+
+        // Custom In-App Confirm/Prompt Dialog (replaces window.confirm & window.prompt)
+        function showDialog({ title, desc, confirmText = 'Confirm', confirmColor = 'red', showInput = false, inputValue = '' }) {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('dialog-modal');
+                const titleEl = document.getElementById('dialog-title');
+                const descEl = document.getElementById('dialog-desc');
+                const inputWrap = document.getElementById('dialog-input-wrap');
+                const inputEl = document.getElementById('dialog-input');
+                const cancelBtn = document.getElementById('dialog-cancel');
+                const confirmBtn = document.getElementById('dialog-confirm');
+                const iconWrap = document.getElementById('dialog-icon-wrap');
+                const iconEl = document.getElementById('dialog-icon');
+
+                titleEl.innerText = title;
+                descEl.innerText = desc;
+                confirmBtn.innerText = confirmText;
+
+                if (confirmColor === 'blue') {
+                    confirmBtn.className = 'px-4 py-2 rounded-lg text-xs font-bold text-white bg-azure hover:bg-navy transition';
+                    iconWrap.className = 'w-9 h-9 rounded-full bg-blue-50 text-azure flex items-center justify-center shrink-0';
+                    iconEl.className = 'ph-bold ph-link text-lg';
+                } else {
+                    confirmBtn.className = 'px-4 py-2 rounded-lg text-xs font-bold text-white bg-red-600 hover:bg-red-700 transition';
+                    iconWrap.className = 'w-9 h-9 rounded-full bg-red-50 text-red-600 flex items-center justify-center shrink-0';
+                    iconEl.className = 'ph-bold ph-warning text-lg';
+                }
+
+                if (showInput) {
+                    inputWrap.classList.remove('hidden');
+                    inputEl.value = inputValue || '';
+                } else {
+                    inputWrap.classList.add('hidden');
+                }
+
+                modal.classList.remove('hidden');
+                if (showInput) setTimeout(() => inputEl.focus(), 50);
+
+                const cleanup = (result) => {
+                    modal.classList.add('hidden');
+                    cancelBtn.onclick = null;
+                    confirmBtn.onclick = null;
+                    resolve(result);
+                };
+
+                cancelBtn.onclick = () => cleanup(showInput ? null : false);
+                confirmBtn.onclick = () => cleanup(showInput ? inputEl.value : true);
+            });
         }
 
         const uploadToCloudinary = async (file, type = 'image') => {
@@ -583,13 +684,19 @@
             formData.append('file', file); 
             formData.append('upload_preset', 'Physio_uploads'); 
             try {
+                showToast('Uploading image...');
                 const res = await fetch(`https://api.cloudinary.com/v1_1/dyuni0dx5/${type}/upload`, { method: 'POST', body: formData });
                 const data = await res.json();
                 if (data.secure_url) {
+                    showToast('Image uploaded!');
                     if(type === 'image') return data.secure_url.replace('/upload/', '/upload/q_auto,f_auto/');
                     return data.secure_url;
+                } else {
+                    showToast(data.error?.message || 'Upload failed', true);
                 }
-            } catch (err) { alert("Upload failed."); }
+            } catch (err) {
+                showToast('Network error during upload', true);
+            }
             return null;
         };
 
@@ -617,10 +724,49 @@
             document.getElementById(viewId).classList.remove('hidden');
         }
 
+        function showLoginError(error) {
+            const box = document.getElementById('login-error-box');
+            const titleEl = document.getElementById('login-error-title');
+            const detailEl = document.getElementById('login-error-detail');
+            const code = error?.code || '';
+            const msg = error?.message || 'Unable to sign in with Google.';
+
+            if (code === 'auth/unauthorized-domain') {
+                titleEl.innerText = 'Domain Not Authorized in Firebase';
+                detailEl.innerText = `Add "${window.location.hostname}" to Firebase Console → Authentication → Settings → Authorized domains.`;
+            } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+                titleEl.innerText = 'Sign-In Cancelled';
+                detailEl.innerText = 'The Google sign-in window was closed before completing login.';
+            } else {
+                titleEl.innerText = 'Sign-In Failed';
+                detailEl.innerText = code ? `${code}: ${msg}` : msg;
+            }
+            box.classList.remove('hidden');
+        }
+
+        function setLoginLoading(isLoading) {
+            const btn = document.getElementById('btn-google-login');
+            const txt = document.getElementById('btn-google-login-text');
+            if (!btn || !txt) return;
+            btn.disabled = isLoading;
+            txt.innerText = isLoading ? 'Connecting to Google...' : 'Continue with Google';
+        }
+
         // --- AUTH & DATA FETCHING ---
+        // Handle redirect result if mobile browser fell back to signInWithRedirect
+        auth.getRedirectResult().catch((err) => {
+            if (err) showLoginError(err);
+        });
+
+        auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+
         auth.onAuthStateChanged((user) => {
+            setLoginLoading(false);
             if (user) {
                 currentUser = user;
+                const emailBadge = document.getElementById('user-email-badge');
+                if (emailBadge) emailBadge.innerText = user.email || '';
+                document.getElementById('login-error-box').classList.add('hidden');
                 fetchData();
             } else {
                 currentUser = null;
@@ -628,33 +774,65 @@
             }
         });
 
-        function handleLogin() { auth.signInWithPopup(googleProvider).catch(e => alert("Login Failed")); }
-        function handleLogout() { auth.signOut(); }
+        async function handleLogin() {
+            document.getElementById('login-error-box').classList.add('hidden');
+            setLoginLoading(true);
+            try {
+                await auth.signInWithPopup(googleProvider);
+            } catch (e) {
+                // On mobile browsers, popups can be blocked or unsupported; fall back to redirect
+                if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) {
+                    try {
+                        await auth.signInWithRedirect(googleProvider);
+                        return;
+                    } catch (redirectErr) {
+                        setLoginLoading(false);
+                        showLoginError(redirectErr);
+                        return;
+                    }
+                }
+                setLoginLoading(false);
+                showLoginError(e);
+            }
+        }
+
+        function handleLogout() {
+            if (dbListenerAttached) {
+                dbSite.ref('site').off();
+                dbListenerAttached = false;
+            }
+            auth.signOut();
+        }
 
         function fetchData() {
+            if (dbListenerAttached) {
+                handleHashChange();
+                return;
+            }
+            dbListenerAttached = true;
             dbSite.ref('site').on('value', (snapshot) => {
-                if (snapshot.exists()) {
-                    const data = snapshot.val();
-                    siteData = {
-                        hero: data.hero || {},
-                        doctors: Array.isArray(data.doctors) ? data.doctors.filter(Boolean) : Object.values(data.doctors || {}).filter(Boolean),
-                        services: Array.isArray(data.services) ? data.services.filter(Boolean) : Object.values(data.services || {}).filter(Boolean),
-                        products: Array.isArray(data.products) ? data.products.filter(Boolean) : Object.values(data.products || {}).filter(Boolean),
-                        articles: Array.isArray(data.articles) ? data.articles.filter(Boolean) : Object.values(data.articles || {}).filter(Boolean),
-                        exercises: Array.isArray(data.exercises) ? data.exercises.filter(Boolean) : Object.values(data.exercises || {}).filter(Boolean),
-                        branches: Array.isArray(data.branches) ? data.branches.filter(Boolean) : Object.values(data.branches || {}).filter(Boolean)
-                    };
-                    renderRoute();
-                }
+                const data = snapshot.exists() ? snapshot.val() : {};
+                siteData = {
+                    hero: data.hero || {},
+                    doctors: Array.isArray(data.doctors) ? data.doctors.filter(Boolean) : Object.values(data.doctors || {}).filter(Boolean),
+                    services: Array.isArray(data.services) ? data.services.filter(Boolean) : Object.values(data.services || {}).filter(Boolean),
+                    products: Array.isArray(data.products) ? data.products.filter(Boolean) : Object.values(data.products || {}).filter(Boolean),
+                    articles: Array.isArray(data.articles) ? data.articles.filter(Boolean) : Object.values(data.articles || {}).filter(Boolean),
+                    exercises: Array.isArray(data.exercises) ? data.exercises.filter(Boolean) : Object.values(data.exercises || {}).filter(Boolean),
+                    branches: Array.isArray(data.branches) ? data.branches.filter(Boolean) : Object.values(data.branches || {}).filter(Boolean)
+                };
+                handleHashChange();
+            }, (error) => {
+                switchView('view-dashboard');
+                showToast(`Database permission error: ${error.message}`, true);
             });
         }
 
         // --- ROUTING ---
         function handleHashChange() {
             activeHash = window.location.hash || '#/overview';
-            closeForm(); // Resets form, hides panel
+            closeForm();
             
-            // Highlight nav
             document.querySelectorAll('.nav-link').forEach(el => {
                 if(el.getAttribute('href') === activeHash) {
                     el.classList.add('bg-ice', 'text-azure');
@@ -695,7 +873,7 @@
                 document.getElementById('view-clinic-wa').innerText = siteData.hero.whatsappNumber || 'Not Set';
                 
                 const sliders = siteData.hero.sliderImages || (siteData.hero.bannerImageUrl ? [siteData.hero.bannerImageUrl] : []);
-                document.getElementById('view-clinic-sliders').innerHTML = sliders.filter(Boolean).map(img => `<img src="${img}" class="w-full aspect-[16/9] object-cover rounded-lg border border-slate-200" />`).join('');
+                document.getElementById('view-clinic-sliders').innerHTML = sliders.filter(Boolean).map(img => `<img src="${escHtml(img)}" class="w-full aspect-[16/9] object-cover rounded-lg border border-slate-200" />`).join('');
                 document.getElementById('panel-clinic').classList.remove('hidden');
             }
             else {
@@ -703,7 +881,7 @@
                 if (catMap[activeCategory]) {
                     document.getElementById('list-title').innerText = activeCategory.charAt(0).toUpperCase() + activeCategory.slice(1);
                     document.getElementById('panel-list').classList.remove('hidden');
-                    document.getElementById('panel-list').classList.add('flex'); // Ensure flex is applied for full height
+                    document.getElementById('panel-list').classList.add('flex');
                     document.getElementById('list-search').value = '';
                     renderActiveList();
                 }
@@ -748,18 +926,18 @@
                 else if(activeCategory === 'exercises') { subtitle = item.tags ? (Array.isArray(item.tags)?item.tags.join(', '):item.tags) : ''; img = item.imageUrl; fallback = '🏃'; }
                 else if(activeCategory === 'branches') { subtitle = item.address||''; img = ''; fallback = '📍'; }
 
-                // The crucial bug fix: Ensuring String() conversion safely maps IDs
+                const safeId = escHtml(String(item.id));
                 html += `
-                    <div class="flex items-center gap-3 p-3 border-b border-slate-100 hover:bg-slate-50 transition cursor-pointer" onclick="openForm('${singularType}', '${String(item.id)}')">
+                    <div class="flex items-center gap-3 p-3 border-b border-slate-100 hover:bg-slate-50 transition cursor-pointer" onclick="openForm('${singularType}', '${safeId}')">
                         <div class="w-10 h-10 rounded-full shrink-0 bg-slate-100 flex items-center justify-center overflow-hidden border border-slate-200">
-                            ${img ? `<img src="${img}" class="w-full h-full object-cover" />` : `<span class="text-lg">${fallback}</span>`}
+                            ${img ? `<img src="${escHtml(img)}" class="w-full h-full object-cover" />` : `<span class="text-lg">${escHtml(fallback)}</span>`}
                         </div>
                         <div class="flex-1 min-w-0">
-                            <h4 class="font-bold text-sm text-slate-800 truncate leading-tight">${title}</h4>
-                            <p class="text-xs text-slate-500 truncate mt-0.5">${subtitle}</p>
+                            <h4 class="font-bold text-sm text-slate-800 truncate leading-tight">${escHtml(title)}</h4>
+                            <p class="text-xs text-slate-500 truncate mt-0.5">${escHtml(subtitle)}</p>
                         </div>
                         <div class="flex items-center gap-1 shrink-0 pl-2">
-                            <button onclick="event.stopPropagation(); deleteItem('${activeCategory}', '${String(item.id)}')" class="p-2 text-slate-300 hover:text-red-500 rounded transition"><i class="ph-bold ph-trash"></i></button>
+                            <button type="button" onclick="event.stopPropagation(); deleteItem('${activeCategory}', '${safeId}')" class="p-2 text-slate-300 hover:text-red-500 rounded transition"><i class="ph-bold ph-trash"></i></button>
                         </div>
                     </div>
                 `;
@@ -816,10 +994,17 @@
                 editorRoot.addEventListener('touchmove', handleTouch, { passive: false });
                 editorRoot.addEventListener('touchend', handleTouch, { passive: false });
 
-                const promptLink = (imgNode) => {
+                const promptLink = async (imgNode) => {
                     const parent = imgNode.closest('a');
                     const currentLink = parent ? parent.href : '';
-                    const newLink = prompt("🔗 Enter URL to make this image clickable:", currentLink);
+                    const newLink = await showDialog({
+                        title: 'Link Image',
+                        desc: 'Enter a URL to make this image clickable (leave empty to remove link):',
+                        confirmText: 'Save Link',
+                        confirmColor: 'blue',
+                        showInput: true,
+                        inputValue: currentLink
+                    });
                     if (newLink !== null) {
                         const blot = Quill.find(imgNode);
                         if (blot) {
@@ -889,13 +1074,12 @@
 
         function closeFormAndReturn() {
             closeForm();
-            renderRoute(); // This brings back the list or overview!
+            renderRoute();
         }
 
         window.openForm = function(type, itemId) {
             closeForm();
             
-            // Hide the active panels so ONLY the form shows
             document.getElementById('panel-overview').classList.add('hidden');
             document.getElementById('panel-clinic').classList.add('hidden');
             document.getElementById('panel-list').classList.add('hidden');
@@ -905,16 +1089,13 @@
             if(type === 'clinicInfo') {
                 currentFormData = JSON.parse(JSON.stringify(siteData.hero || {}));
             } else {
-                // Reverse map singular type to plural node name
                 const nodeMap = { 'doctor':'doctors', 'service':'services', 'product':'products', 'article':'articles', 'exercise':'exercises', 'branch':'branches' };
                 const category = nodeMap[type];
-                
-                // Crucial Bug Fix: Force String Conversion for IDs
                 const item = itemId ? siteData[category].find(x => String(x.id) === String(itemId)) : null;
                 currentFormData = item ? JSON.parse(JSON.stringify(item)) : {};
             }
 
-            document.getElementById('form-title').innerHTML = `<button onclick="closeFormAndReturn()" class="text-slate-400 hover:text-navy mr-1"><i class="ph-bold ph-arrow-left"></i></button> ` + (currentFormData.id ? 'Edit Item' : 'Create New');
+            document.getElementById('form-title').innerHTML = `<button type="button" onclick="closeFormAndReturn()" class="text-slate-400 hover:text-navy mr-1"><i class="ph-bold ph-arrow-left"></i></button> ` + (currentFormData.id ? 'Edit Item' : 'Create New');
             
             initQuillForAdmin(); 
 
@@ -1001,7 +1182,7 @@
 
             document.getElementById('panel-form').classList.remove('hidden');
             document.getElementById('panel-form').classList.add('flex');
-        }
+        };
 
         // --- DYNAMIC ARRAYS LOGIC ---
         function renderPricingOptions() {
@@ -1012,23 +1193,23 @@
             }
             c.innerHTML = currentFormData.pricingOptions.map(opt => `
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2 p-2 bg-white border border-slate-200 rounded-md relative shadow-sm">
-                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Title</label><input type="text" value="${opt.title||''}" oninput="updatePricing('${opt.id}', 'title', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. Diet Chart"/></div>
-                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Price</label><input type="text" value="${opt.price||''}" oninput="updatePricing('${opt.id}', 'price', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. ₹300"/></div>
-                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Button Text</label><input type="text" value="${opt.buttonText||''}" oninput="updatePricing('${opt.id}', 'buttonText', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. Book Now"/></div>
-                    <button onclick="removePricing('${opt.id}')" class="absolute -top-2 -right-2 bg-red-100 text-red-600 border border-red-200 rounded-full w-5 h-5 flex items-center justify-center text-[12px] shadow-sm hover:bg-red-500 hover:text-white transition"><i class="ph-bold ph-x"></i></button>
+                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Title</label><input type="text" value="${escHtml(opt.title)}" oninput="updatePricing('${escHtml(opt.id)}', 'title', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. Diet Chart"/></div>
+                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Price</label><input type="text" value="${escHtml(opt.price)}" oninput="updatePricing('${escHtml(opt.id)}', 'price', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. ₹300"/></div>
+                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Button Text</label><input type="text" value="${escHtml(opt.buttonText)}" oninput="updatePricing('${escHtml(opt.id)}', 'buttonText', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. Book Now"/></div>
+                    <button type="button" onclick="removePricing('${escHtml(opt.id)}')" class="absolute -top-2 -right-2 bg-red-100 text-red-600 border border-red-200 rounded-full w-5 h-5 flex items-center justify-center text-[12px] shadow-sm hover:bg-red-500 hover:text-white transition"><i class="ph-bold ph-x"></i></button>
                 </div>
             `).join('');
         }
         window.addPricingOption = function() {
-            currentFormData.pricingOptions.push({ id: Date.now().toString(), title: '', price: '', buttonText: 'Book Now' });
+            currentFormData.pricingOptions.push({ id: genUid(), title: '', price: '', buttonText: 'Book Now' });
             renderPricingOptions();
         };
         window.updatePricing = function(id, field, val) {
-            const opt = currentFormData.pricingOptions.find(o => o.id === id);
+            const opt = currentFormData.pricingOptions.find(o => String(o.id) === String(id));
             if(opt) opt[field] = val;
         };
         window.removePricing = function(id) {
-            currentFormData.pricingOptions = currentFormData.pricingOptions.filter(o => o.id !== id);
+            currentFormData.pricingOptions = currentFormData.pricingOptions.filter(o => String(o.id) !== String(id));
             renderPricingOptions();
         };
 
@@ -1041,22 +1222,22 @@
             }
             c.innerHTML = currentFormData.subservices.map(opt => `
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2 p-2 bg-white border border-slate-200 rounded-md relative shadow-sm">
-                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Sub-service Name</label><input type="text" value="${opt.name||''}" oninput="updateSubservice('${opt.id}', 'name', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. Laser Therapy"/></div>
-                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Price / Text</label><input type="text" value="${opt.price||''}" oninput="updateSubservice('${opt.id}', 'price', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. ₹300 or Contact Us"/></div>
-                    <button onclick="removeSubservice('${opt.id}')" class="absolute -top-2 -right-2 bg-red-100 text-red-600 border border-red-200 rounded-full w-5 h-5 flex items-center justify-center text-[12px] shadow-sm hover:bg-red-500 hover:text-white transition"><i class="ph-bold ph-x"></i></button>
+                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Sub-service Name</label><input type="text" value="${escHtml(opt.name)}" oninput="updateSubservice('${escHtml(opt.id)}', 'name', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. Laser Therapy"/></div>
+                    <div><label class="text-[9px] text-slate-400 uppercase font-bold mb-1 block">Price / Text</label><input type="text" value="${escHtml(opt.price)}" oninput="updateSubservice('${escHtml(opt.id)}', 'price', this.value)" class="w-full text-xs p-2 border border-slate-200 rounded outline-none focus:border-azure" placeholder="e.g. ₹300 or Contact Us"/></div>
+                    <button type="button" onclick="removeSubservice('${escHtml(opt.id)}')" class="absolute -top-2 -right-2 bg-red-100 text-red-600 border border-red-200 rounded-full w-5 h-5 flex items-center justify-center text-[12px] shadow-sm hover:bg-red-500 hover:text-white transition"><i class="ph-bold ph-x"></i></button>
                 </div>
             `).join('');
         }
         window.addSubserviceOption = function() {
-            currentFormData.subservices.push({ id: Date.now().toString(), name: '', price: '' });
+            currentFormData.subservices.push({ id: genUid(), name: '', price: '' });
             renderSubservices();
         };
         window.updateSubservice = function(id, field, val) {
-            const opt = currentFormData.subservices.find(o => o.id === id);
+            const opt = currentFormData.subservices.find(o => String(o.id) === String(id));
             if(opt) opt[field] = val;
         };
         window.removeSubservice = function(id) {
-            currentFormData.subservices = currentFormData.subservices.filter(o => o.id !== id);
+            currentFormData.subservices = currentFormData.subservices.filter(o => String(o.id) !== String(id));
             renderSubservices();
         };
 
@@ -1064,8 +1245,8 @@
             const c = document.getElementById('cln-sliders-list');
             let html = currentFormData.sliderImages.map((img, idx) => `
                 <div class="relative aspect-[16/9] rounded-lg border border-slate-200 overflow-hidden group bg-slate-50 shadow-sm">
-                    <img src="${img}" class="w-full h-full object-cover" />
-                    <button onclick="removeSliderImage(${idx})" class="absolute top-1 right-1 bg-white text-red-500 w-7 h-7 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-sm hover:bg-red-50"><i class="ph-bold ph-trash text-sm"></i></button>
+                    <img src="${escHtml(img)}" class="w-full h-full object-cover" />
+                    <button type="button" onclick="removeSliderImage(${idx})" class="absolute top-1 right-1 bg-white text-red-500 w-7 h-7 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-sm hover:bg-red-50"><i class="ph-bold ph-trash text-sm"></i></button>
                     <div class="absolute bottom-1 left-1 bg-black/60 text-white text-[9px] px-1.5 py-0.5 rounded font-bold">Slide ${idx + 1}</div>
                 </div>
             `).join('');
@@ -1102,16 +1283,16 @@
             if(siteData.services.length === 0) sList.innerHTML = `<span class="text-xs text-slate-400 p-1">No services created yet.</span>`;
             else sList.innerHTML = siteData.services.map(s => `
                 <label class="flex items-center gap-2 text-sm p-1.5 hover:bg-slate-50 rounded cursor-pointer transition">
-                    <input type="checkbox" ${currentFormData.linkedServices.includes(s.id) ? 'checked' : ''} onchange="toggleLinkArray('linkedServices', '${s.id}', this.checked)" class="accent-azure w-4 h-4" />
-                    <span class="text-slate-700 truncate">${s.title}</span>
+                    <input type="checkbox" ${currentFormData.linkedServices.includes(s.id) ? 'checked' : ''} onchange="toggleLinkArray('linkedServices', '${escHtml(s.id)}', this.checked)" class="accent-azure w-4 h-4" />
+                    <span class="text-slate-700 truncate">${escHtml(s.title)}</span>
                 </label>
             `).join('');
 
             if(siteData.products.length === 0) pList.innerHTML = `<span class="text-xs text-slate-400 p-1">No products created yet.</span>`;
             else pList.innerHTML = siteData.products.map(p => `
                 <label class="flex items-center gap-2 text-sm p-1.5 hover:bg-slate-50 rounded cursor-pointer transition">
-                    <input type="checkbox" ${currentFormData.linkedProducts.includes(p.id) ? 'checked' : ''} onchange="toggleLinkArray('linkedProducts', '${p.id}', this.checked)" class="accent-azure w-4 h-4" />
-                    <span class="text-slate-700 truncate">${p.name}</span>
+                    <input type="checkbox" ${currentFormData.linkedProducts.includes(p.id) ? 'checked' : ''} onchange="toggleLinkArray('linkedProducts', '${escHtml(p.id)}', this.checked)" class="accent-azure w-4 h-4" />
+                    <span class="text-slate-700 truncate">${escHtml(p.name)}</span>
                 </label>
             `).join('');
         }
@@ -1119,12 +1300,13 @@
             if(isChecked) {
                 if(!currentFormData[arrName].includes(id)) currentFormData[arrName].push(id);
             } else {
-                currentFormData[arrName] = currentFormData[arrName].filter(x => x !== id);
+                currentFormData[arrName] = currentFormData[arrName].filter(x => String(x) !== String(id));
             }
         };
 
         // --- SAVING ---
         window.saveForm = async function() {
+            const saveBtn = document.getElementById('btn-save-form');
             if (formType === 'doctor') {
                 currentFormData.name = document.getElementById('doc-name').value;
                 currentFormData.customUrl = document.getElementById('doc-slug').value || slugify(currentFormData.name);
@@ -1146,11 +1328,10 @@
                 currentFormData.icon = document.getElementById('srv-icon').value;
                 currentFormData.description = document.getElementById('srv-desc').value;
                 currentFormData.waMessage = document.getElementById('srv-wa').value;
-                // subservices array is updated dynamically via window.updateSubservice
             }
             else if (formType === 'branch') {
                 currentFormData.displayName = document.getElementById('brn-name').value;
-                currentFormData.name = document.getElementById('brn-name').value; // Keep for fallback compatibility
+                currentFormData.name = document.getElementById('brn-name').value;
                 currentFormData.customUrl = document.getElementById('brn-slug').value || slugify(currentFormData.displayName);
                 currentFormData.seoKeywords = document.getElementById('brn-seo').value;
                 currentFormData.address = document.getElementById('brn-address').value;
@@ -1175,11 +1356,14 @@
             }
             else if (formType === 'article') {
                 currentFormData.title = document.getElementById('art-title').value;
+                if(!currentFormData.title.trim()) {
+                    showToast('Article title is required', true);
+                    return;
+                }
                 currentFormData.customUrl = document.getElementById('art-slug').value || slugify(currentFormData.title);
                 currentFormData.seoKeywords = document.getElementById('art-seo').value;
                 if(qArticle) currentFormData.content = qArticle.root.innerHTML;
                 if(!currentFormData.date) currentFormData.date = new Date().toISOString();
-                if(!currentFormData.title) return alert("Title required");
             }
             else if (formType === 'clinicInfo') {
                 currentFormData.clinicName = document.getElementById('cln-name').value;
@@ -1189,7 +1373,7 @@
             }
 
             try {
-                // Wipe empty values cleanly
+                if (saveBtn) saveBtn.disabled = true;
                 const cleanData = JSON.parse(JSON.stringify(currentFormData, (k, v) => v === undefined ? null : v));
                 Object.keys(cleanData).forEach(key => { if(cleanData[key] === null || cleanData[key] === '') delete cleanData[key]; });
 
@@ -1202,10 +1386,9 @@
                     const newArr = [...arr];
                     
                     if (!cleanData.id) { 
-                        cleanData.id = Date.now().toString(); 
+                        cleanData.id = genUid(); 
                         newArr.push(cleanData); 
                     } else { 
-                        // Stringified fix here too
                         const idx = newArr.findIndex(x => String(x.id) === String(cleanData.id)); 
                         if(idx > -1) newArr[idx] = cleanData; 
                         else newArr.push(cleanData);
@@ -1217,23 +1400,34 @@
                 closeFormAndReturn(); 
             } catch (e) {
                 console.error(e);
-                alert(`Error saving: ${e.message}`);
+                showToast(`Error saving: ${e.message}`, true);
+            } finally {
+                if (saveBtn) saveBtn.disabled = false;
             }
-        }
+        };
 
         window.deleteItem = async function(category, id) {
-            if(confirm("Are you sure you want to delete this?")) {
-                // Fixed the string matching bug here
+            const confirmed = await showDialog({
+                title: 'Delete Item?',
+                desc: 'This item will be permanently removed from the website.',
+                confirmText: 'Delete',
+                confirmColor: 'red'
+            });
+            if (!confirmed) return;
+
+            try {
                 const arr = siteData[category].filter(item => String(item.id) !== String(id));
                 await dbSite.ref(`site/${category}`).set(arr);
                 showToast('Deleted Successfully!');
                 if (String(currentFormData.id) === String(id)) closeFormAndReturn();
+            } catch (e) {
+                console.error(e);
+                showToast(`Error deleting: ${e.message}`, true);
             }
         };
 
-        // Initialize App manually once loaded
+        // Initialize route state
         handleHashChange();
-
     </script>
 </body>
 </html>
